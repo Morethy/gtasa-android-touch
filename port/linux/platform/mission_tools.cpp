@@ -72,6 +72,7 @@ struct MissionState
     bool startInVehicle;
     bool passed;
     Int32 index;
+    char name[SCRIPT_TEXT_LABEL_LENGTH];
     UInt32 launchTime;
     UInt32 lastPassTime;
     CVector startPos;
@@ -116,6 +117,7 @@ struct MissionState
           promptSkipAvailable(false)
     {
         memset(failures, 0, sizeof(failures));
+        name[0] = 0;
     }
 };
 
@@ -137,6 +139,14 @@ CPlayerPed *PlayerPed()
 {
     CPlayerInfo &player = CWorld::Players[CWorld::PlayerInFocus];
     return player.pPed;
+}
+
+// intro.sc, intro1.sc and intro2.sc are mission scripts too, but they are
+// scripted sequences, not story missions: "the first bike to Grove Street" is
+// intro1. They must not count as a failed mission, whatever their exit path.
+bool IsScriptedSequence()
+{
+    return strncmp(s_state.name, "intro", 5) == 0;
 }
 
 // The marker, not the player's position at launch: the intro GOSUB starts
@@ -297,6 +307,12 @@ void MissionEnded()
         if (!s_state.skipActive)
             fprintf(stderr, "mission: %d passed\n", s_state.index);
     }
+    else if (IsScriptedSequence())
+    {
+        // the scripted intros (the bike to Grove Street among them) use the
+        // mission engine, but they are not story missions: no failure, no prompt
+        fprintf(stderr, "mission: scripted sequence %s ended\n", s_state.name);
+    }
     else if (s_state.index >= 0 && s_state.index < NUM_MULTI_SCRIPTS)
     {
         int failures = ++s_state.failures[s_state.index];
@@ -371,6 +387,18 @@ extern "C" void PortMissionNotePassed(void)
     s_state.passed = true;
 }
 
+// COMMAND_SCRIPT_NAME: every mission script names itself, and the intros call
+// themselves intro, intro1 and intro2. That is the one reliable difference
+// between a story mission and the scripted sequences that use the same engine.
+extern "C" void PortMissionNoteName(const char *name)
+{
+    if (!name)
+        return;
+    strncpy(s_state.name, name, SCRIPT_TEXT_LABEL_LENGTH - 1);
+    s_state.name[SCRIPT_TEXT_LABEL_LENGTH - 1] = 0;
+    fprintf(stderr, "mission: script name %s\n", s_state.name);
+}
+
 // COMMAND_LOAD_AND_LAUNCH_MISSION_INTERNAL: the mission script is about to be
 // read, and the main script has already picked it. Take the player's position
 // here, before the mission script's first frame can move them; the tick below
@@ -381,6 +409,7 @@ extern "C" void PortMissionRecordLaunch(int missionIndex)
 
     s_state.index = missionIndex;
     s_state.hasLaunch = false;
+    s_state.name[0] = 0;
 
     if (ped)
     {

@@ -424,6 +424,7 @@ struct Pad
     SDL_Joystick *joystick;
     SDL_GameController *controller;  // or NULL: a joystick SDL has no mapping for
     SDL_JoystickID id;
+    bool startDown;  // Start's last state, for the Escape key it sends
 };
 
 std::vector<Pad> pads;
@@ -1183,6 +1184,7 @@ int PortPadEnumerate()
             continue;
         }
         Pad pad;
+        pad.startDown = false;
         pad.controller = SDL_IsGameController(i) ? SDL_GameControllerOpen(i) : NULL;
         pad.joystick = pad.controller ? SDL_GameControllerGetJoystick(pad.controller) : SDL_JoystickOpen(i);
         if (!pad.joystick) {
@@ -1227,7 +1229,23 @@ bool PortPadGetInfo(int index, PortPadInfo *info)
     return true;
 }
 
-static void ReadPadState(const Pad &pad, PortPadState *state)
+// A physical pad's Start is the keyboard's Escape: the game pauses, backs out of menus and skips cutscenes through
+// CPad's kESC, and a pad's Start reaches no action of its own. The touch overlay's Start already sends Escape itself,
+// so only real pads are translated here. This runs as the pad is read, before the frame's keyboard state is taken, so
+// the press reaches the game on the same frame.
+static void NotePadStart(Pad &pad, const PortPadState &state)
+{
+    if (pad.joystick == touchPad)
+        return;
+    bool down = (state.buttons[11] & 0x80) != 0;  // the adapter's 12th button, Start
+    if (down == pad.startDown)
+        return;
+    pad.startDown = down;
+    RsKeyCodes key = rsESC;
+    RsKeyboardEventHandler(down ? rsKEYDOWN : rsKEYUP, &key);
+}
+
+static void ReadPadState(Pad &pad, PortPadState *state)
 {
     if (pad.controller) {
         SDL_GameController *c = pad.controller;
@@ -1243,6 +1261,7 @@ static void ReadPadState(const Pad &pad, PortPadState *state)
             state->buttons[4] = 0x80;
         if (SDL_GameControllerGetAxis(c, SDL_CONTROLLER_AXIS_TRIGGERRIGHT) > TRIGGER_PRESSED)
             state->buttons[5] = 0x80;
+        NotePadStart(pad, *state);
         return;
     }
     SDL_Joystick *j = pad.joystick;
@@ -1261,6 +1280,7 @@ static void ReadPadState(const Pad &pad, PortPadState *state)
         };
         state->pov = hatAngles[SDL_JoystickGetHat(j, 0) & 15];
     }
+    NotePadStart(pad, *state);
 }
 
 bool PortPadGetState(int index, PortPadState *state)
