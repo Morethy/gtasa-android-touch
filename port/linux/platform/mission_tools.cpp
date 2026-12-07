@@ -72,7 +72,6 @@ struct MissionState
     bool startInVehicle;
     bool passed;
     Int32 index;
-    char name[SCRIPT_TEXT_LABEL_LENGTH];
     UInt32 launchTime;
     UInt32 lastPassTime;
     CVector startPos;
@@ -117,7 +116,6 @@ struct MissionState
           promptSkipAvailable(false)
     {
         memset(failures, 0, sizeof(failures));
-        name[0] = 0;
     }
 };
 
@@ -139,14 +137,6 @@ CPlayerPed *PlayerPed()
 {
     CPlayerInfo &player = CWorld::Players[CWorld::PlayerInFocus];
     return player.pPed;
-}
-
-// intro.sc, intro1.sc and intro2.sc are mission scripts too, but they are
-// scripted sequences, not story missions: "the first bike to Grove Street" is
-// intro1. They must not count as a failed mission, whatever their exit path.
-bool IsScriptedSequence()
-{
-    return strncmp(s_state.name, "intro", 5) == 0;
 }
 
 // The marker, not the player's position at launch: the intro GOSUB starts
@@ -291,6 +281,8 @@ void MissionEnded()
 {
     bool passed = s_state.passed || CTheScripts::LastMissionPassedTime != s_state.lastPassTime;
     s_state.running = false;
+    fprintf(stderr, "mission: %d ended (passed %d, pass hook %d, pass time %d)\n", s_state.index, passed ? 1 : 0,
+            s_state.passed ? 1 : 0, CTheScripts::LastMissionPassedTime != s_state.lastPassTime ? 1 : 0);
 
     if (s_state.skipActive)
     {
@@ -306,12 +298,6 @@ void MissionEnded()
             s_state.failures[s_state.index] = 0;
         if (!s_state.skipActive)
             fprintf(stderr, "mission: %d passed\n", s_state.index);
-    }
-    else if (IsScriptedSequence())
-    {
-        // the scripted intros (the bike to Grove Street among them) use the
-        // mission engine, but they are not story missions: no failure, no prompt
-        fprintf(stderr, "mission: scripted sequence %s ended\n", s_state.name);
     }
     else if (s_state.index >= 0 && s_state.index < NUM_MULTI_SCRIPTS)
     {
@@ -387,18 +373,6 @@ extern "C" void PortMissionNotePassed(void)
     s_state.passed = true;
 }
 
-// COMMAND_SCRIPT_NAME: every mission script names itself, and the intros call
-// themselves intro, intro1 and intro2. That is the one reliable difference
-// between a story mission and the scripted sequences that use the same engine.
-extern "C" void PortMissionNoteName(const char *name)
-{
-    if (!name)
-        return;
-    strncpy(s_state.name, name, SCRIPT_TEXT_LABEL_LENGTH - 1);
-    s_state.name[SCRIPT_TEXT_LABEL_LENGTH - 1] = 0;
-    fprintf(stderr, "mission: script name %s\n", s_state.name);
-}
-
 // COMMAND_LOAD_AND_LAUNCH_MISSION_INTERNAL: the mission script is about to be
 // read, and the main script has already picked it. Take the player's position
 // here, before the mission script's first frame can move them; the tick below
@@ -409,7 +383,6 @@ extern "C" void PortMissionRecordLaunch(int missionIndex)
 
     s_state.index = missionIndex;
     s_state.hasLaunch = false;
-    s_state.name[0] = 0;
 
     if (ped)
     {
@@ -467,6 +440,11 @@ extern "C" void PortMissionTick(void)
 
     bool playing = CGameLogic::GameState == CGameLogic::GAMESTATE_PLAYING &&
                    CWorld::Players[CWorld::PlayerInFocus].PlayerState == CPlayerInfo::PLAYERSTATE_PLAYING;
+    // The failure prompt is due 2.5 s after the mission ends, but the game's own
+    // restart (the fade and the respawn) can take longer than that. Waiting for it
+    // is right for a story mission; waiting forever is not, so after 12 s the
+    // prompt is shown whatever the game is doing (a menu, a fade or a respawn).
+    bool settled = now >= s_state.promptEligibleTime + 12000;
 
     if (s_state.retryPending && !running && playing)
     {
@@ -474,7 +452,7 @@ extern "C" void PortMissionTick(void)
         TeleportToStart();
     }
 
-    if (s_state.promptPending && !running && playing && now >= s_state.promptEligibleTime)
+    if (s_state.promptPending && !running && (playing || settled) && now >= s_state.promptEligibleTime)
     {
         s_state.promptPending = false;
 
@@ -492,6 +470,18 @@ extern "C" void PortMissionTick(void)
     {
         s_state.promptPending = false;
         fprintf(stderr, "mission: failure prompt expired\n");
+    }
+    else if (s_state.promptPending)
+    {
+        // why the prompt is still waiting: said once every 2 s, in port.log
+        static UInt32 lastWaitLog;
+        if (now - lastWaitLog > 2000)
+        {
+            lastWaitLog = now;
+            fprintf(stderr, "mission: prompt waiting (running %d, playing %d, game state %d, player state %d)\n",
+                    running ? 1 : 0, playing ? 1 : 0, CGameLogic::GameState,
+                    CWorld::Players[CWorld::PlayerInFocus].PlayerState);
+        }
     }
 }
 

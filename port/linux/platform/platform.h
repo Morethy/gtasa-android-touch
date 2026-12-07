@@ -168,6 +168,9 @@ void PortWindowSwap(bool vsync);
 bool PortWindowCreateGLContext();
 // makes it current on the calling thread (RWMBR's render queue draws on its own), or no context there
 void PortWindowGLMakeCurrent(bool current);
+// Whether the GL context is bound to the window on the calling thread (the render
+// queue's thread on Android rebinds it after the activity returns)
+bool PortWindowGLContextCurrent(void);
 // the window's size in pixels, which the renderer scales the game's back buffer to
 void PortWindowGetDrawableSize(int *width, int *height);
 void *PortWindowGLGetProcAddress(const char *name);

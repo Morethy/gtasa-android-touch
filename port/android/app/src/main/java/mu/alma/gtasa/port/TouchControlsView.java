@@ -154,9 +154,15 @@ public class TouchControlsView extends View {
 
     private boolean inVehicle;
     private boolean frontend;
+    private boolean mapScreen;
+
+    // a tap that may be the minimap's waypoint: where it landed and when
+    private int tapPointer = -1;
+    private float tapDownX, tapDownY;
+    private long tapDownTime;
 
     /** Drawn on the overlay so a screenshot tells this build from an older one. */
-    private static final String BUILD_TAG = "PS PAD 1.0.3";
+    private static final String BUILD_TAG = "PS PAD 1.0.4";
 
     public TouchControlsView(Context context, float scale, float opacity, float lookSensitivity) {
         super(context);
@@ -169,16 +175,16 @@ public class TouchControlsView extends View {
 
         // the face buttons, bottom right, in the PlayStation diamond. Their position is set in
         // onSizeChanged so the four stay an even diamond on every screen shape.
-        Control cross = add("CROSS", PAD_A, -1, KeyEvent.KEYCODE_ENTER, 0f, 0f, 0.057f,
+        Control cross = add("CROSS", PAD_A, -1, KeyEvent.KEYCODE_ENTER, 0f, 0f, 0.070f,
                 SYMBOL_CROSS, false);
         cross.showInMenu = true;
         cross.menuLabel = "OK";
-        Control circle = add("CIRCLE", PAD_B, -1, KeyEvent.KEYCODE_ESCAPE, 0f, 0f, 0.057f,
+        Control circle = add("CIRCLE", PAD_B, -1, KeyEvent.KEYCODE_ESCAPE, 0f, 0f, 0.060f,
                 SYMBOL_CIRCLE, false);
         circle.showInMenu = true;
         circle.menuLabel = "BACK";
-        add("SQUARE", PAD_X, -1, 0, 0f, 0f, 0.057f, SYMBOL_SQUARE, false);
-        add("TRIANGLE", PAD_Y, -1, 0, 0f, 0f, 0.057f, SYMBOL_TRIANGLE, false);
+        add("SQUARE", PAD_X, -1, 0, 0f, 0f, 0.060f, SYMBOL_SQUARE, false);
+        add("TRIANGLE", PAD_Y, -1, 0, 0f, 0f, 0.060f, SYMBOL_TRIANGLE, false);
 
         // shoulders and triggers, at the top corners where index fingers rest: L1/R1 are
         // the upper bumpers, L2/R2 the triggers below them, as on a DualShock
@@ -214,6 +220,9 @@ public class TouchControlsView extends View {
 
     private static native void nativePadButton(int button, boolean down);
 
+    /** A tap on the minimap: 0 to 1 across the screen, placed by the game. */
+    private static native void nativeRadarTap(float x, float y);
+
     @Override
     protected void onSizeChanged(int w, int h, int oldw, int oldh) {
         super.onSizeChanged(w, h, oldw, oldh);
@@ -240,7 +249,7 @@ public class TouchControlsView extends View {
         // the PlayStation diamond: Triangle top, Circle right, Cross bottom, Square left
         float faceCx = w * 0.850f;
         float faceCy = h * 0.700f;
-        float faceOffset = unit * 0.112f;
+        float faceOffset = unit * 0.124f;
 
         for (Control c : controls) {
             if (c.symbol != SYMBOL_NONE) {
@@ -300,7 +309,7 @@ public class TouchControlsView extends View {
             int ar = Color.red(accent), ag = Color.green(accent), ab = Color.blue(accent);
 
             // dark buttons with the PlayStation colour on the rim and the symbol, as on the pad
-            int fillAlpha = (int) (a * (c.pressed ? 0.55f : 0.30f));
+            int fillAlpha = (int) (a * (c.pressed ? 0.62f : 0.38f));
             fill.setStyle(Paint.Style.FILL);
             fill.setColor(Color.argb(fillAlpha, 16, 18, 22));
             drawShape(canvas, c, fill);
@@ -313,7 +322,10 @@ public class TouchControlsView extends View {
             if (c.symbol != SYMBOL_NONE && !frontend) {
                 drawSymbol(canvas, c, accent, a);
             } else {
-                drawLabel(canvas, c, c.label(frontend), a);
+                String label = c.label(frontend);
+                if (frontend && mapScreen && c.padButton == PAD_B)
+                    label = "MARK";
+                drawLabel(canvas, c, label, a);
             }
         }
 
@@ -394,17 +406,17 @@ public class TouchControlsView extends View {
         canvas.drawText(label, c.x, c.y - (f.ascent + f.descent) * 0.5f, labelPaint);
     }
 
-    /** The PlayStation pad's colours: Cross blue, Circle red, Square pink, Triangle green. */
+    /**
+     * Mobile San Andreas' buttons are one colour: a white ring and a white symbol on a
+     * dark translucent disc. The shoulders, Start and Select stay a little dimmer.
+     */
     private int accentColor(Control c) {
         switch (c.symbol) {
             case SYMBOL_TRIANGLE:
-                return 0xFF58B85C;
             case SYMBOL_CIRCLE:
-                return 0xFFE05A4D;
             case SYMBOL_CROSS:
-                return 0xFF4D8FE0;
             case SYMBOL_SQUARE:
-                return 0xFFE05A9E;
+                return 0xFFF3F5F6;
             default:
                 break;
         }
@@ -428,7 +440,7 @@ public class TouchControlsView extends View {
      * The pad changes with it, and a menu releases everything so a direction held when the
      * menu opened cannot move CJ behind it.
      */
-    public void setGameState(boolean vehicle, boolean menu) {
+    public void setGameState(boolean vehicle, boolean menu, boolean map) {
         if (vehicle != inVehicle) {
             for (Control c : controls) {
                 if (c.pressed && !c.visible(vehicle, frontend)) {
@@ -442,6 +454,10 @@ public class TouchControlsView extends View {
         if (menu != frontend) {
             releaseAll();
             frontend = menu;
+            invalidate();
+        }
+        if (map != mapScreen) {
+            mapScreen = map;
             invalidate();
         }
     }
@@ -506,6 +522,14 @@ public class TouchControlsView extends View {
         // the left part of the screen is the movement stick: it appears where the thumb lands,
         // so it can be kept off the radar at the bottom left
         if (x < getWidth() * 0.45f) {
+            // a touch that does not move is also the minimap's waypoint tap; the game
+            // takes it only on the radar itself
+            if (!frontend) {
+                tapPointer = id;
+                tapDownX = x;
+                tapDownY = y;
+                tapDownTime = event.getEventTime();
+            }
             if (stickPointer == -1) {
                 stickPointer = id;
                 stickX = Math.max(stickRadius * 0.7f,
@@ -533,6 +557,11 @@ public class TouchControlsView extends View {
         }
     }
 
+    /** How far a thumb may drift and still be a tap rather than a stick push. */
+    private float tapSlop() {
+        return Math.min(getWidth(), getHeight()) * 0.035f;
+    }
+
     private static float hitDistance(Control c, float x, float y) {
         float dx = x - c.x;
         float dy = y - c.y;
@@ -550,6 +579,8 @@ public class TouchControlsView extends View {
             float y = event.getY(i);
             if (id == stickPointer) {
                 updateStick(x, y);
+                if (id == tapPointer && Math.hypot(x - tapDownX, y - tapDownY) > tapSlop())
+                    tapPointer = -1;
             } else if (id == lookPointer) {
                 updateLook(x, y);
             }
@@ -563,6 +594,15 @@ public class TouchControlsView extends View {
                 release(c);
                 c.pointerId = -1;
             }
+        }
+        if (id == tapPointer) {
+            tapPointer = -1;
+            float x = event.getX(index);
+            float y = event.getY(index);
+            if (event.getEventTime() - tapDownTime < 350 &&
+                Math.hypot(x - tapDownX, y - tapDownY) <= tapSlop() &&
+                getWidth() > 0 && getHeight() > 0)
+                nativeRadarTap(x / getWidth(), y / getHeight());
         }
         if (id == stickPointer)
             releaseStick();
@@ -616,7 +656,11 @@ public class TouchControlsView extends View {
         if (c.alwaysKey) {
             SDLActivity.onNativeKeyDown(c.menuKey);
         } else if (frontend) {
-            if (c.menuKey != 0)
+            // on the map screen Circle marks the waypoint, as the pad's does there;
+            // Start still backs out of the map
+            if (mapScreen && c.padButton == PAD_B)
+                nativePadButton(PAD_B, true);
+            else if (c.menuKey != 0)
                 SDLActivity.onNativeKeyDown(c.menuKey);
         } else if (c.triggerAxis != -1) {
             setAxis(c.triggerAxis, TRIGGER_PRESSED);
@@ -632,7 +676,9 @@ public class TouchControlsView extends View {
         if (c.alwaysKey) {
             SDLActivity.onNativeKeyUp(c.menuKey);
         } else if (frontend) {
-            if (c.menuKey != 0)
+            if (mapScreen && c.padButton == PAD_B)
+                nativePadButton(PAD_B, false);
+            else if (c.menuKey != 0)
                 SDLActivity.onNativeKeyUp(c.menuKey);
         } else if (c.triggerAxis != -1) {
             setAxis(c.triggerAxis, TRIGGER_RELEASED);
@@ -759,6 +805,7 @@ public class TouchControlsView extends View {
         }
         releaseStick();
         releaseLook();
+        tapPointer = -1;
         for (int d = 0; d < 4; d++)
             setMenuDirection(d, false);
         setAxis(AXIS_TRIGGER_LEFT, TRIGGER_RELEASED);

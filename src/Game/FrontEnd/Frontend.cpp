@@ -5,6 +5,10 @@
 #include "../Text/text.h"
 #include "../Core/Pad.h"
 #include "Frontend.h"
+
+#if defined(GTA_PORT)
+extern "C" void PortNoteMapScreen(void);  // port/linux/platform/osw_linux.cpp
+#endif
 // ahead of what brings in handlingMgr.h, as the original's .bss has Camera.h's MIN_HORIZONTAL_ACCEL first
 #include "../Core/Camera.h"
 #include "Menus.h"
@@ -2685,6 +2689,10 @@ void CMenuManager::AdditionalOptionInput(bool8 *pGoUpMenu, bool8 *pGoDownMenu)
     switch (CurrentScreen)
     {
     case SCR_MAP:
+#if defined(GTA_PORT)
+        // the port's touch overlay: Circle is the map's waypoint button, not Back
+        PortNoteMapScreen();
+#endif
         if (!m_field5b)
         {
             static UInt32 LastMapPress;

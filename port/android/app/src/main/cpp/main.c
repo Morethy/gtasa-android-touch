@@ -44,10 +44,34 @@ extern int gtasa_main(int argc, char **argv);
 extern void PortVirtualPadAxis(int axis, int value);
 extern void PortVirtualPadButton(int button, int down);
 
+/* The activity's pause and resume (platform/osw_linux.cpp): the render thread lets go
+ * of the GL context before Android destroys the surface, and takes it back on return. */
+extern void PortAndroidActivityPaused(int paused);
+
+/* The frame rate the game drew in the last second (platform/osw_linux.cpp). */
+extern int PortFrameRate(void);
+
+/* A tap on the minimap, 0 to 1 across the screen (platform/osw_linux.cpp). */
+extern void PortRadarTap(float x, float y);
+
 /* Mission retry/skip (platform/mission_tools.cpp). The failure dialog calls these. */
 extern void PortMissionRetry(void);
 extern void PortMissionSkip(void);
 extern void PortMissionDismissPrompt(void);
+
+JNIEXPORT void JNICALL Java_mu_alma_gtasa_port_GameActivity_nativeSetPaused(JNIEnv *env, jclass clazz, jboolean paused)
+{
+    (void)env;
+    (void)clazz;
+    PortAndroidActivityPaused(paused ? 1 : 0);
+}
+
+JNIEXPORT jint JNICALL Java_mu_alma_gtasa_port_GameActivity_nativeFrameRate(JNIEnv *env, jclass clazz)
+{
+    (void)env;
+    (void)clazz;
+    return PortFrameRate();
+}
 
 JNIEXPORT void JNICALL Java_mu_alma_gtasa_port_GameActivity_nativeMissionRetry(JNIEnv *env, jclass clazz)
 {
@@ -68,6 +92,14 @@ JNIEXPORT void JNICALL Java_mu_alma_gtasa_port_GameActivity_nativeMissionDismiss
     (void)env;
     (void)clazz;
     PortMissionDismissPrompt();
+}
+
+JNIEXPORT void JNICALL Java_mu_alma_gtasa_port_TouchControlsView_nativeRadarTap(JNIEnv *env, jclass clazz, jfloat x,
+                                                                                jfloat y)
+{
+    (void)env;
+    (void)clazz;
+    PortRadarTap((float)x, (float)y);
 }
 
 JNIEXPORT void JNICALL Java_mu_alma_gtasa_port_TouchControlsView_nativePadAxis(JNIEnv *env, jclass clazz, jint axis,

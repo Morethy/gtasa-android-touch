@@ -72,9 +72,6 @@
 // Camera.cpp
 extern bool gPlayerPedVisible;
 
-// port/linux/platform/mission_tools.cpp: the mission's SCRIPT_NAME, to tell the
-// story missions from the scripted intros that use the same mission engine
-extern "C" void PortMissionNoteName(const char *name);
 
 // 0x4810C0: only Android's ped group case, as the original tests ArrayToUse against SCRIPT_THING_PED_GROUP alone
 int32 CTheScripts::GetUniqueScriptThingIndex(int32 ArrayIndex, UInt8 ArrayToUse)
@@ -1503,10 +1500,6 @@ Int8 CRunningScript::ProcessCommands900To999(Int32 CurrCommand)
                 FileName[CharLoop] += 'a' - 'A';
         }
         strncpy(ScriptName, FileName, SCRIPT_TEXT_LABEL_LENGTH);
-#if defined(GTA_PORT)
-        if (IsThisAMissionScript)
-            PortMissionNoteName(ScriptName);
-#endif
         return 0;
     case COMMAND_SAVE_INT_TO_DEBUG_FILE:
     case COMMAND_SAVE_FLOAT_TO_DEBUG_FILE:

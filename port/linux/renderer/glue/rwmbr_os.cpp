@@ -33,6 +33,9 @@
 extern "C" int skipFrame = 0;
 // OS_AND/ANDMain.cpp's: the GL thread waits while the activity is paused; a PC window never pauses it
 extern "C" int IsAndroidPaused = 0;
+// set by the GL thread once it has let go of the context (the activity waits for it
+// before Android destroys the surface)
+extern "C" int AndroidPausedAck = 0;
 
 // The game's mobile quality setting (Android's Visuals, 0 to 3). PC has none: 0, so the driver takes none of its
 // mobile-only effects (docs/linux-port.md#what-not-to-take-from-android, the quality gates)

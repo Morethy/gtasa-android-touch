@@ -65,6 +65,7 @@ public class GateActivity extends Activity {
     private Spinner resolutionSpinner;
     private Spinner rendererSpinner;
     private Switch fullscreenSwitch;
+    private Switch fpsSwitch;
     private Switch controlsSwitch;
     private Switch soundSwitch;
     private SliderRow scaleRow, opacityRow, lookRow;
@@ -248,6 +249,10 @@ public class GateActivity extends Activity {
         fullscreenSwitch = new Switch(this);
         fullscreenSwitch.setChecked(prefs.getBoolean(LauncherSettings.KEY_FULLSCREEN, true));
         addRow(root, "Fullscreen", fullscreenSwitch, false);
+
+        fpsSwitch = new Switch(this);
+        fpsSwitch.setChecked(prefs.getBoolean(LauncherSettings.KEY_FPS, true));
+        addRow(root, "FPS counter", fpsSwitch, false);
 
         // graphics
         addSection(root, "GRAPHICS");
@@ -555,6 +560,7 @@ public class GateActivity extends Activity {
                 .putString(LauncherSettings.KEY_RESOLUTION, size[0] + "x" + size[1])
                 .putBoolean(LauncherSettings.KEY_FULLSCREEN, fullscreenSwitch.isChecked())
                 .putString(LauncherSettings.KEY_RENDERER, LauncherSettings.RENDERER)
+                .putBoolean(LauncherSettings.KEY_FPS, fpsSwitch.isChecked())
                 .putBoolean(LauncherSettings.KEY_CONTROLS, controlsSwitch.isChecked())
                 .putBoolean(LauncherSettings.KEY_AUDIO, soundSwitch.isChecked())
                 .putInt(LauncherSettings.KEY_CONTROL_SCALE, scaleRow.get())

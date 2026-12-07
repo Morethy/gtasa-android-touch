@@ -12,6 +12,15 @@
 bool IsLowSpecDevice();
 // defined in OS_AND/ANDMain.cpp
 extern "C" int IsAndroidPaused;
+// set by the queue's thread once it has released the GL context for a pause
+extern "C" int AndroidPausedAck;
+#if defined(__ANDROID__)
+// PC's bawines2.cpp skips a frame's swap while this is set; a resume sets it
+extern "C" int skipFrame;
+// the window layer (platform/window_sdl2.cpp): whether the context is bound to
+// the window on this thread
+bool PortWindowGLContextCurrent();
+#endif
 
 // PC: the commands are the selected backend's (RQBackend.h, #4685), but for rqFree and rqCopy, this file's
 void RQ_Command_rqFree(char *&qData);
@@ -198,7 +207,8 @@ void RenderQueue::Finish()
 // kill, each stored before the main thread's PortRenderQueueWake
 static bool GraphicsThreadHasWork()
 {
-    return __atomic_load_n(&KillGraphicsThread, __ATOMIC_SEQ_CST) ||
+    return __atomic_load_n(&IsAndroidPaused, __ATOMIC_SEQ_CST) ||
+           __atomic_load_n(&KillGraphicsThread, __ATOMIC_SEQ_CST) ||
            __atomic_load_n(&renderQueue->flushQueue, __ATOMIC_SEQ_CST) ||
            __atomic_load_n(&renderQueue->finishQueue, __ATOMIC_SEQ_CST) ||
            __atomic_load_n(&renderQueue->renderPointer, __ATOMIC_SEQ_CST) <
@@ -213,10 +223,36 @@ unsigned int GraphicsThread(void *data)
     {
         if (IsAndroidPaused)
         {
+            // Android destroys the window's surface while the activity is away, and
+            // a context still current on it stays bound to the dead surface: every
+            // frame after the return would go nowhere (a black screen). Let go of
+            // the context here, before the surface goes, and take the new surface
+            // on the way back.
             OS_ThreadUnmakeCurrent();
+            __atomic_store_n(&AndroidPausedAck, 1, __ATOMIC_SEQ_CST);
             while (IsAndroidPaused)
                 OS_ThreadSleep(10000);
+#if defined(__ANDROID__)
+            // the surface can be made after the activity resumes: bind until the
+            // window has one
+            for (int attempt = 0; attempt < 500; attempt++)
+            {
+                // SDL's own restore on the game's thread can have taken the context
+                // while this thread still believes it is current (SDL skips the EGL
+                // call then): let go first, so the bind is really made
+                OS_ThreadUnmakeCurrent();
+                OS_ThreadMakeCurrent();
+                if (PortWindowGLContextCurrent())
+                    break;
+                OS_ThreadSleep(20000);
+            }
+            // the first frame after the return is drawn but not presented: it can be
+            // a frame the surface before the pause never finished showing
+            skipFrame = 1;
+#else
             OS_ThreadMakeCurrent();
+#endif
+            __atomic_store_n(&AndroidPausedAck, 0, __ATOMIC_SEQ_CST);
         }
         bool processed = renderQueue->Process();
         if (renderQueue->flushQueue)

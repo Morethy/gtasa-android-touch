@@ -260,15 +260,17 @@ no game assets.
 replacement mods are skipped; the renderer is OpenGL ES 2 only; there is no online multiplayer. Loose-file mods
 (`.dff`, `.txd`, `.col`, `.ipl`, `.ifp`, `.rrr` and data files) do work.
 
-The latest release is 1.0.3, which adds mission retry and, after the same
-mission has failed three times, a **Skip mission** option. A failed mission
-shows a dialog; **Retry** puts the player back on the mission marker and the
-main script launches the mission again, and **Skip mission** restarts it and
-lets the mission script take its own debug pass branch, with its own rewards
-and cleanup. Its notes are in [RELEASE-1.0.3.md](RELEASE-1.0.3.md); 1.0.2
-added the first stage of the PC Mod Loader port
-([RELEASE-1.0.2.md](RELEASE-1.0.2.md)), 1.0.1 added the folder picker
-([RELEASE-1.0.1.md](RELEASE-1.0.1.md)), and 1.0 is in
+The latest release is 1.0.4, which adds an FPS counter, fixes the black screen
+after switching apps or locking the phone, brings **Retry**/**Skip mission**
+back for every mission including scripted intros, and marks minimap waypoints
+by tapping the radar. It also loads native arm64 plugins with the folder and
+`global.ini` rules of
+[Ultimate ASI Loader](https://github.com/ThirteenAG/Ultimate-ASI-Loader);
+Windows `.asi` and CLEO plugins still cannot run. Its notes are in
+[RELEASE-1.0.4.md](RELEASE-1.0.4.md); 1.0.3 added mission retry and skip
+([RELEASE-1.0.3.md](RELEASE-1.0.3.md)), 1.0.2 added the first stage of the PC
+Mod Loader port ([RELEASE-1.0.2.md](RELEASE-1.0.2.md)), 1.0.1 added the folder
+picker ([RELEASE-1.0.1.md](RELEASE-1.0.1.md)), and 1.0 is in
 [RELEASE-1.0.md](RELEASE-1.0.md). The full port documentation is in
 [port/android/README.md](port/android/README.md). CI builds the APK from
 `.github/workflows/android.yml`.

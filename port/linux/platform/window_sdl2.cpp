@@ -1376,6 +1376,11 @@ bool PortWindowCreateGLContext()
     return true;
 }
 
+bool PortWindowGLContextCurrent(void)
+{
+    return context && SDL_GL_GetCurrentContext() == context;
+}
+
 void PortWindowGLMakeCurrent(bool current)
 {
     if (SDL_GL_MakeCurrent(window, current ? context : NULL) != 0)

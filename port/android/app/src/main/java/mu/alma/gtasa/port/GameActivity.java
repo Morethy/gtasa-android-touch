@@ -1,11 +1,18 @@
 package mu.alma.gtasa.port;
 
 import android.content.SharedPreferences;
+import android.graphics.Color;
+import android.graphics.Typeface;
 import android.os.Bundle;
+import android.os.Handler;
+import android.os.Looper;
 import android.app.AlertDialog;
+import android.view.Gravity;
 import android.view.KeyEvent;
 import android.view.ViewGroup;
 import android.view.WindowManager;
+import android.widget.RelativeLayout;
+import android.widget.TextView;
 
 import org.libsdl.app.SDLActivity;
 
@@ -17,8 +24,25 @@ import org.libsdl.app.SDLActivity;
 public class GameActivity extends SDLActivity {
 
     private TouchControlsView controls;
+    private TextView fpsView;
     private AlertDialog missionDialog;
     private boolean missionDialogAnswered;
+
+    private final Handler fpsHandler = new Handler(Looper.getMainLooper());
+    private final Runnable fpsTick = new Runnable() {
+        @Override
+        public void run() {
+            if (fpsView != null) {
+                int fps = nativeFrameRate();
+                if (fps > 0) {
+                    String text = fps + " FPS";
+                    if (!text.contentEquals(fpsView.getText()))
+                        fpsView.setText(text);
+                }
+            }
+            fpsHandler.postDelayed(this, 1000);
+        }
+    };
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -35,13 +59,56 @@ public class GameActivity extends SDLActivity {
                     new ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT,
                             ViewGroup.LayoutParams.MATCH_PARENT));
         }
+
+        // the frame rate, in the corner the game keeps free (the money is top right,
+        // the radar bottom left)
+        if (mLayout != null && prefs.getBoolean(LauncherSettings.KEY_FPS, true)) {
+            float density = getResources().getDisplayMetrics().density;
+            fpsView = new TextView(this);
+            fpsView.setText("-- FPS");
+            fpsView.setTextColor(0xCCFFFFFF);
+            fpsView.setTextSize(12);
+            fpsView.setTypeface(Typeface.MONOSPACE);
+            fpsView.setShadowLayer(2f, 0f, 0f, Color.BLACK);
+            fpsView.setPadding((int) (5 * density), (int) (2 * density),
+                    (int) (5 * density), (int) (2 * density));
+            RelativeLayout.LayoutParams params = new RelativeLayout.LayoutParams(
+                    ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+            params.addRule(RelativeLayout.ALIGN_PARENT_TOP);
+            params.addRule(RelativeLayout.ALIGN_PARENT_LEFT);
+            params.leftMargin = (int) (8 * density);
+            params.topMargin = (int) (6 * density);
+            fpsView.setGravity(Gravity.START);
+            mLayout.addView(fpsView, params);
+        }
     }
 
     @Override
     protected void onPause() {
         if (controls != null)
             controls.releaseAll();
+        // Before Android destroys the window's surface: the render thread lets go of
+        // the GL context here, and takes the new surface back in onResume. A context
+        // still bound to the destroyed surface is what made the game come back black.
+        nativeSetPaused(true);
+        fpsHandler.removeCallbacks(fpsTick);
         super.onPause();
+    }
+
+    @Override
+    protected void onResume() {
+        super.onResume();
+        nativeSetPaused(false);
+        if (fpsView != null) {
+            fpsHandler.removeCallbacks(fpsTick);
+            fpsHandler.postDelayed(fpsTick, 1000);
+        }
+    }
+
+    @Override
+    protected void onDestroy() {
+        fpsHandler.removeCallbacks(fpsTick);
+        super.onDestroy();
     }
 
     /**
@@ -54,7 +121,7 @@ public class GameActivity extends SDLActivity {
         if (command == COMMAND_USER + 1 && param instanceof Integer) {
             int state = (Integer) param;
             if (controls != null)
-                controls.setGameState((state & 1) != 0, (state & 2) != 0);
+                controls.setGameState((state & 1) != 0, (state & 2) != 0, (state & 4) != 0);
             return true;
         }
         // The game reports a failed mission: (failures << 1) | skipAvailable, or
@@ -114,6 +181,10 @@ public class GameActivity extends SDLActivity {
             missionDialog = null;
         }
     }
+
+    private static native void nativeSetPaused(boolean paused);
+
+    private static native int nativeFrameRate();
 
     private static native void nativeMissionRetry();
 

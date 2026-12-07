@@ -10,6 +10,7 @@
 // osw.cpp's own code, on platform/dinput_port.cpp's DirectInput (the window layer's mouse and pads).
 #include "platform.h"
 #include "modloader.h"
+#include "asi_loader.h"
 
 #include <windows.h>
 #include <d3d9.h>
@@ -44,6 +45,8 @@
 #include "Core/Main.h"
 #include "Core/player.h"
 #include "FrontEnd/Frontend.h"
+#include "FrontEnd/Radar.h"
+#include "Core/dma.h"
 #include "FrontEnd/loadingscreen.h"
 #include "RwStuff/MemoryMgr.h"
 #include "RwStuff/setup.h"
@@ -55,6 +58,7 @@
 #include "Control/cheat.h"
 #include "Control/replay.h"
 #include "Audio/AudioEngine.h"
+#include "Audio/PC/GameAudioEvents.h"
 #include "Renderer/PostEffects.h"
 
 // ---- osw.cpp's globals that other units read (osw.h, win.h) ----
@@ -1604,6 +1608,119 @@ extern "C" int WINAPI ShowCursor(BOOL show)
     return show ? 0 : -1;
 }
 
+// The map screen, noted by its input handler (Frontend.cpp's SCR_MAP case) so the
+// touch overlay can give Circle its waypoint meaning there: the screen itself is
+// private to CMenuManager, and the handler runs once a frame while it is open.
+static unsigned long long s_mapScreenTime;
+
+extern "C" void PortNoteMapScreen(void) { __atomic_store_n(&s_mapScreenTime, PortNanoseconds(), __ATOMIC_RELAXED); }
+
+static bool PortIsMapScreen(void)
+{
+    unsigned long long noted = __atomic_load_n(&s_mapScreenTime, __ATOMIC_RELAXED);
+    return noted != 0 && PortNanoseconds() - noted < 250000000ULL;
+}
+
+// The minimap's tap, as mobile San Andreas has: a touch on the radar sets the
+// waypoint, and a second one clears it. The UI thread only records the point
+// (PortRadarTap, main.c's JNI); the game thread places the blip in PortRadarTick,
+// next to the radar state it changes.
+static volatile float s_radarTapX, s_radarTapY;  // 0 to 1 across the screen
+static volatile int s_radarTapPending;
+
+extern "C" void PortRadarTap(float x, float y)
+{
+    s_radarTapX = x;
+    s_radarTapY = y;
+    __atomic_store_n(&s_radarTapPending, 1, __ATOMIC_SEQ_CST);
+}
+
+// The game calls this once a frame, after the scripts and the game logic
+// (Core/Game.cpp, next to PortMissionTick).
+extern "C" void PortRadarTick(void)
+{
+    if (!__atomic_exchange_n(&s_radarTapPending, 0, __ATOMIC_SEQ_CST))
+        return;
+
+    // the map screen has its own cursor and waypoint button, and a menu or a
+    // load must not take a stray tap
+    if (FrontEndMenuManager.m_MainMenu || FrontEndMenuManager.DisplayingMap || CLoadingScreen::IsActive())
+        return;
+
+    // the radar disc, as CRadar::TransformRadarPointToScreenSpace draws it
+    float width = SCALE_HUD_X(RADAR_WIDTH);
+    float height = SCALE_HUD_Y(RADAR_HEIGHT);
+    float centreX = 0.5f * width + SCALE_HUD_X(RADAR_LEFT);
+    float centreY = HUD_BOTTOM_Y(RADAR_TOP_FROM_BOTTOM) + 0.5f * height;
+    float screenX = s_radarTapX * RsGlobal.screenWidth;
+    float screenY = s_radarTapY * RsGlobal.screenHeight;
+    CVector2D radarPt((screenX - centreX) / (0.5f * width), (centreY - screenY) / (0.5f * height));
+
+    if (radarPt.MagnitudeSqr() > 1.0f)
+        return;  // not on the minimap
+
+    CRadar::LimitRadarPoint(radarPt);
+    CVector2D world;
+    CRadar::TransformRadarPointToRealWorldSpace(world, radarPt);
+
+    if (FrontEndMenuManager.m_field2c) {
+        AudioEngine.ReportFrontendAudioEvent(AUDIO_EVENT_FRONTEND_BACK, 0.0f, 1.0f);
+        CRadar::ClearBlip(FrontEndMenuManager.m_field2c);
+        FrontEndMenuManager.m_field2c = 0;
+        fprintf(stderr, "radar: waypoint cleared at the minimap\n");
+    } else {
+        AudioEngine.ReportFrontendAudioEvent(AUDIO_EVENT_FRONTEND_SELECT, 0.0f, 1.0f);
+        FrontEndMenuManager.m_field2c =
+            CRadar::SetCoordBlip(BLIPTYPE_COORDS, CVector(world.x, world.y, 0.0f), 0, BLIPDISPLAY_BLIPONLY, "CODEWAY");
+        CRadar::SetBlipSprite(FrontEndMenuManager.m_field2c, RADAR_SPRITE_WAYPOINT);
+        fprintf(stderr, "radar: waypoint at %.1f %.1f\n", world.x, world.y);
+    }
+}
+
+#if defined(__ANDROID__)
+// GameActivity's onPause and onResume (main.c's JNI), on the UI thread. The render
+// queue's thread must let go of the GL context before Android destroys the window's
+// surface, and take the new surface when the activity comes back: a context left
+// bound to the destroyed surface draws into nothing, and the game shows black.
+extern "C" int IsAndroidPaused;
+extern "C" int AndroidPausedAck;
+extern "C" int skipFrame;
+// the render queue (glue/rwmbr_os.cpp): wakes its thread from its wait
+void PortRenderQueueWake();
+
+extern "C" void PortAndroidActivityPaused(int paused)
+{
+    if (paused)
+    {
+        __atomic_store_n(&IsAndroidPaused, 1, __ATOMIC_SEQ_CST);
+        PortRenderQueueWake();
+        // wait (bounded) for the render queue's thread to release the context: Android
+        // destroys the surface on the UI thread once this returns
+        for (int i = 0; i < 100; i++)
+        {
+            if (__atomic_load_n(&AndroidPausedAck, __ATOMIC_SEQ_CST))
+                break;
+            usleep(5000);
+        }
+        if (getenv("GTASA_PORT_TRACE"))
+            fprintf(stderr, "android: paused, context %s\n",
+                    __atomic_load_n(&AndroidPausedAck, __ATOMIC_SEQ_CST) ? "released" : "still bound");
+    }
+    else
+    {
+        // the game itself is foreground again even if the window's focus event is late:
+        // the loop draws only while ForegroundApp is set
+        ForegroundApp = TRUE;
+        __atomic_store_n(&IsAndroidPaused, 0, __ATOMIC_SEQ_CST);
+        // the first frame back is not presented (the surface was just recreated)
+        skipFrame = 1;
+        PortRenderQueueWake();
+        if (getenv("GTASA_PORT_TRACE"))
+            fprintf(stderr, "android: resumed\n");
+    }
+}
+#endif
+
 // ---- the entry point: osw.cpp's WinMain ----
 
 // $GTASA_PORT_RATE: once a real second in play, the frames drawn and how far the game's clock went in that second
@@ -1701,6 +1818,31 @@ static void TraceGameRate()
     frames = CTimer::m_FrameCounter;
 }
 
+// The frame rate the on-screen counter shows (GameActivity): the frames drawn in the
+// last real second, sampled by the loop. 0 until a second has passed.
+static int frameRate;
+
+extern "C" int PortFrameRate(void) { return __atomic_load_n(&frameRate, __ATOMIC_RELAXED); }
+
+static void SampleFrameRate()
+{
+    static uint64 start;
+    static uint32 frames;
+    LARGE_INTEGER now;
+    QueryPerformanceCounter(&now);
+    if (!start) {
+        start = now.QuadPart;
+        frames = CTimer::m_FrameCounter;
+        return;
+    }
+    double real = (now.QuadPart - start) / 1e9;
+    if (real < 1.0)
+        return;
+    __atomic_store_n(&frameRate, (int)((CTimer::m_FrameCounter - frames) / real + 0.5), __ATOMIC_RELAXED);
+    start = now.QuadPart;
+    frames = CTimer::m_FrameCounter;
+}
+
 // the hang watchdog's line on the game (hang_watchdog.cpp, #4843)
 static void DescribeGameForHang(char *text, unsigned size)
 {
@@ -1764,6 +1906,11 @@ int main(int argc, char **argv)
     // the player's modloader folder, before the game opens anything: its data files replace the
     // game's from here on, and its loose models are packed into an image CStreaming reads first
     PortModLoaderInitialise();
+
+    // the player's arm64 plugins, from the folders and global.ini rules of
+    // Ultimate ASI Loader (platform/asi_loader.cpp): after the modloader, before
+    // the game opens anything
+    PortAsiLoaderInitialise();
 
     {
         // on a stack of its own, as a crash may be the stack's
@@ -1886,12 +2033,16 @@ int main(int argc, char **argv)
                     now |= 1;
                 if (gGameState == GS_FRONTEND || FrontEndMenuManager.m_field5c)
                     now |= 2;
+                // the map screen: Circle marks the waypoint there, as on the pad
+                if (gGameState == GS_FRONTEND && PortIsMapScreen())
+                    now |= 4;
                 if (now != padState) {
                     padState = now;
                     SDL_AndroidSendMessage(0x8001, now);
                 }
             }
 #endif
+            SampleFrameRate();
             switch (gGameState) {
             case GS_START_UP:
                 CLoadingScreen::LoadSplashes(true, false);

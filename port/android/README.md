@@ -230,6 +230,38 @@ open-source, or its behaviour is simple enough to describe, the feature can be
 rebuilt natively for arm64. That is per-mod work, not a generic ASI loader.
 CLEO scripts have the same problem.
 
+### Native plugins: what 1.0.4 takes from Ultimate ASI Loader
+
+The *layout and loading rules* of
+[Ultimate ASI Loader](https://github.com/ThirteenAG/Ultimate-ASI-Loader) are in
+the port, for **arm64 plugins** instead of x86 ones. A plugin is a shared
+library (`.so`, or an `.asi` that is really an ELF library) with one export:
+
+```c
+extern "C" void InitializeASI(void);
+```
+
+The loader calls it once, after the game folder and the modloader are known and
+before the game opens anything, exactly as Ultimate ASI Loader calls a DLL's
+`InitializeASI`. The plugin sees the port's symbols, because the loader opens it
+with `RTLD_GLOBAL`, as Windows' `LoadLibrary` lets a plugin see the game's.
+Loading follows the loader's rules:
+
+- plugins are looked for in the game folder and in `scripts/`, `plugins/` and
+  `update/`, and in their direct sub folders;
+- `global.ini`, in the game folder or in those folders, takes the same
+  `[GlobalSets]` options: `LoadPlugins`, `LoadFromScriptsOnly`,
+  `LoadRecursively`, `LoadExtraPlugins` and `DebugLog`; later files win;
+- files load in name order, extra plugins first, and each loaded plugin is
+  logged to `port.log`.
+
+A Windows `.asi` is a PE file; the loader recognises it, reports it as skipped
+and moves on. A plugin has to be built for arm64 Android against this port's
+functions: a PC mod's source cannot be dropped in and compiled, because it hooks
+`gta_sa.exe` addresses that do not exist here. Put native plugins in
+`GTA-SA/plugins/` (or the game folder, `scripts/`, `update/`); no plugin ships
+with the APK.
+
 ---
 
 ## Launcher settings
@@ -242,6 +274,7 @@ CLEO scripts have the same problem.
 | Driver | OpenGL ES 2 (system driver). Vulkan is not compiled in. |
 | Sound | On: OpenAL/OpenSL ES output. Off: silent null backend, for devices whose audio output freezes. |
 | On-screen controls | Show or hide the touch pad. |
+| FPS counter | Show the drawn frame rate in the top-left corner. On by default. |
 | Button size | 70% to 140%. |
 | Opacity | 20% to 100%. |
 | Look sensitivity | 30% to 250%. |
@@ -281,8 +314,10 @@ errors.
 
 ## Known limitations
 
-- **No `.asi` or CLEO support.** See above. This is an architecture limit, not
-  a missing checkbox.
+- **Windows `.asi` and CLEO plugins do not run.** They are x86 PE code and
+  CLEO bytecode; this is an architecture limit, not a missing checkbox. Native
+  arm64 plugins with an `InitializeASI` export do load, with the layout and
+  `global.ini` rules of Ultimate ASI Loader (see above).
 - **A mod's own `.img` is used as-is.** A replacement `gta3.img` must be a
   complete, valid archive; a partial or broken one breaks streaming.
 - **No Vulkan renderer.**
@@ -297,6 +332,38 @@ errors.
 ---
 
 ## Release history
+
+### 1.0.4 — FPS counter, resume fix, every mission, minimap waypoint, plugins
+
+- **FPS counter.** The native loop samples `CTimer::m_FrameCounter` once a
+  second and the Android overlay shows it top-left; the launcher's **FPS
+  counter** switch turns it off.
+- **No black screen after returning.** `onPause`/`onResume` now tell the game
+  thread (new JNI, `PortAndroidActivityPaused`). Before Android destroys the
+  surface, the render thread releases the GL context and acknowledges; on
+  return it rebinds with a forced unmake/make (SDL's own restore can steal the
+  context on the wrong thread), checks the binding and skips one frame.
+  Switching apps or locking the phone and coming back no longer leaves a black
+  screen.
+- **Retry and skip on every mission.** The intro-script exception from the
+  1.0.4 test build is gone: a failed mission always offers **Retry**, and
+  **Skip mission** after three failures, including the first bike ride. The prompt now also fires if
+  the game stays in a fade or menu 12 s after the mission ended, and
+  `port.log` says why a prompt is still waiting.
+- **Waypoint on the minimap.** Tap the radar to drop a waypoint, tap it again
+  to clear it; the game places the blip, so it behaves like a map-set waypoint.
+  On the map screen the overlay's Circle becomes **MARK**, which places the
+  waypoint instead of backing out.
+- **Physical Start pauses.** A physical controller's **Start** sends keyboard
+  **Escape**, as the touch Start does.
+- **Mobile-style buttons.** Larger, white-rimmed face buttons on dark discs,
+  the way the original mobile port draws them; shoulders, Start and Select
+  stay dimmer.
+- **Native plugins, Ultimate ASI Loader's way.** Arm64 `.so`/ELF `.asi` plugins
+  with an `InitializeASI` export load from the game folder, `scripts/`,
+  `plugins/` and `update/`, with `global.ini`'s `[GlobalSets]` options; Windows
+  `.asi` files are recognised and skipped. See the plugins section above.
+- Version `1.0.4` (versionCode 17).
 
 ### 1.0.3 — mission retry and skip
 
