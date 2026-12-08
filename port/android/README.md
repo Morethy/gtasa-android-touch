@@ -80,8 +80,8 @@ files are missing or incomplete, the launcher tells you before starting.
   start, so the game runs in console/joypad mode even with no physical
   controller. The overlay draws the DualShock face diamond, shoulder bars,
   D-pad, Start/Select and L3/R3. The left thumb moves; dragging anywhere on the
-  right half turns the camera, as on mobile San Andreas, with the ring drawn
-  under the thumb. The face buttons use the console mapping, and the D-pad
+  right half turns the camera, as on mobile San Andreas, with nothing drawn
+  over the view. The face buttons use the console mapping, and the D-pad
   answers conversations (right = yes, left = no) and navigates menus.
 - **Physical controllers.** A paired Bluetooth or USB controller is merged into
   the same pad 0, and the game's own Controller Setup menu works.
@@ -122,8 +122,8 @@ PlayStation symbols; the game's own Controller Setup menu can rebind them.
 | Start | Pause | Pause |
 
 In the PC front-end the overlay sends the arrow keys, Enter and Escape that the
-menus already understand; the D-pad is touch navigation there. The camera ring
-is not drawn in the front-end, where it has nothing to turn.
+menus already understand; the D-pad is touch navigation there. The camera has
+no ring to draw, in the front-end or in play.
 
 The touch layout can be resized and faded in the launcher. A real controller
 still works alongside the touch pad.
