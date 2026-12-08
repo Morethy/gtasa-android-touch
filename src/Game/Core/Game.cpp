@@ -551,6 +551,9 @@ void CGame::InitialiseWhenRestarting()
 
     AudioEngine.ResetSoundEffects();
     AudioEngine.Restart();
+#if defined(GTA_PORT)
+    fprintf(stderr, "restart: audio restarted\n");
+#endif
 
     AudioEngine.SetMusicMasterVolume(FrontEndMenuManager.m_PrefsMusicVolume);
     AudioEngine.SetEffectsMasterVolume(FrontEndMenuManager.m_PrefsSfxVolume);
@@ -567,6 +570,22 @@ void CGame::InitialiseWhenRestarting()
 void CGame::Process()
 {
     uint32 millisecondTimer;
+
+#if defined(GTA_PORT)
+    {
+        static int lastState = -1;
+        static uint32 lastFrame;
+        int state = (int)gGameState;
+        if (state != lastState) {
+            fprintf(stderr, "game: state %d at frame %u\n", state, (unsigned)CTimer::m_FrameCounter);
+            lastState = state;
+            lastFrame = CTimer::m_FrameCounter;
+        } else if (CTimer::m_FrameCounter - lastFrame >= 120) {
+            fprintf(stderr, "game: still state %d at frame %u\n", state, (unsigned)CTimer::m_FrameCounter);
+            lastFrame = CTimer::m_FrameCounter;
+        }
+    }
+#endif
 
     CPad::UpdatePads();
 

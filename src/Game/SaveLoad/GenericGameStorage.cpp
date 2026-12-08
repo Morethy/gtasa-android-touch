@@ -186,18 +186,30 @@ UInt32 CGenericGameStorage::GetSavedRadioStationPosition(Int32 i)
 
 void CGenericGameStorage::DoGameSpecificStuffAfterSucessLoad()
 {
+#if defined(GTA_PORT)
+    fprintf(stderr, "load: post-load start\n");
+#endif
     TheText.Load(false);
     CCollision::SortOutCollisionAfterLoad();
     CStreaming::LoadSceneCollision(TheCamera.GetPosition());
     CStreaming::LoadScene(TheCamera.GetPosition());
     CStreaming::LoadAllRequestedModels(false);
+#if defined(GTA_PORT)
+    fprintf(stderr, "load: scene collision and models loaded\n");
+#endif
     CGame::TidyUpMemory(true, false);
     JustLoadedDontFadeInYet = true;
     StillToFadeOut = true;
     TheCamera.Fade(0.0f, CCamera::FADE_OUT);
     CTheScripts::Process();
+#if defined(GTA_PORT)
+    fprintf(stderr, "load: scripts processed\n");
+#endif
     CTagManager::UpdateNumTagged();
     CClothes::RebuildPlayer(CWorld::Players[0].pPed, false);
+#if defined(GTA_PORT)
+    fprintf(stderr, "load: player clothes rebuilt\n");
+#endif
     CPopCycle::Update();
     CStreaming::RemoveInappropriatePedModels();
     CGangWars::ClearSpecificZonesToTriggerGangWar();
@@ -208,6 +220,9 @@ void CGenericGameStorage::DoGameSpecificStuffAfterSucessLoad()
     // bGangWarsActive itself
     bool bSwitchOff = CGangWars::bGangWarsActive;
     CTheZones::FillZonesWithGangColours(bSwitchOff);
+#if defined(GTA_PORT)
+    fprintf(stderr, "load: post-load done\n");
+#endif
 }
 
 void CGenericGameStorage::DoGameSpecificStuffBeforeSave()

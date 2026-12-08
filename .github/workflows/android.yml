@@ -122,6 +122,14 @@ jobs:
           print("libSDL2.so packaged, SDL_main and gtasa_main exported, APK %d bytes" % size)
           PY
 
+      - name: Upload unstripped libraries
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: gtasa-android-unstripped
+          path: port/android/app/build/intermediates/cxx/**/obj/arm64-v8a/*.so
+          if-no-files-found: warn
+
       - name: Upload APK
         uses: actions/upload-artifact@v4
         with:

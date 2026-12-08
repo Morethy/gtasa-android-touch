@@ -21,6 +21,9 @@ char TopLineEmptyFile[27] = "THIS FILE IS NOT VALID YET";
 void C_PcSave::SetSaveDirectory(const char *pDirName)
 {
     sprintf(DefaultPCSaveFileName, "%s\\%s", pDirName, "GTASAsf");
+#if defined(GTA_PORT)
+    fprintf(stderr, "save: save directory '%s'\n", DefaultPCSaveFileName);
+#endif
 }
 
 Int8 C_PcSave::SaveSlot(int8 SlotNum)
@@ -92,6 +95,9 @@ void C_PcSave::PopulateSlotInfo()
         GenerateGameFilename(SlotIndex, FileToOpen);
 
         FileHandle = CFileMgr::OpenFile(FileToOpen, "rb");
+#if defined(GTA_PORT)
+        fprintf(stderr, "slot %d: '%s' %s\n", SlotIndex, FileToOpen, FileHandle ? "opened" : "missing");
+#endif
 
         if (FileHandle)
         {
@@ -105,6 +111,10 @@ void C_PcSave::PopulateSlotInfo()
                        SAVE_MISSION_NAME_LENGTH * sizeof(GxtChar));
                 CGenericGameStorage::GetSlotFileNamePC(SlotIndex)[SAVE_MISSION_NAME_LENGTH] = 0;
             }
+#if defined(GTA_PORT)
+            else
+                fprintf(stderr, "slot %d: empty-file name '%.24s'\n", SlotIndex, (char *)slotData.m_MissionName);
+#endif
             CFileMgr::CloseFile(FileHandle);
         }
 
@@ -112,6 +122,9 @@ void C_PcSave::PopulateSlotInfo()
         {
             if (!CGenericGameStorage::CheckDataNotCorrupt(SlotIndex, FileToOpen))
             {
+#if defined(GTA_PORT)
+                fprintf(stderr, "slot %d: corrupt (checksum or version)\n", SlotIndex);
+#endif
                 // Android's text nests the Get call as the first argument, but the DWARF has this variable: cl evaluates
                 // arguments right to left, and the original calls Get before any push
                 TempCorruptedMessage = TheText.Get("FEC_SLC");
