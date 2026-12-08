@@ -40,7 +40,7 @@ including what does *not* work.
 
 ## Quick start
 
-1. Install `GTA-SA-Port-1.0.1.apk` on an **arm64-v8a** phone running
+1. Install `GTA-SA-Port-1.0.7.apk` on an **arm64-v8a** phone running
    **Android 7.0 (API 24) or newer**.
 2. Copy your own **PC GTA San Andreas 1.0** folder anywhere you like. The
    default is:

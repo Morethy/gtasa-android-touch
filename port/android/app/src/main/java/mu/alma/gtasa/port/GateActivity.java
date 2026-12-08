@@ -1035,7 +1035,8 @@ public class GateActivity extends Activity {
                 skipped++;
                 continue;
             }
-            String clean = new File(name).getName();
+            // the scan writes backslash-separated paths, so a backslash in the name would break it
+            String clean = new File(name).getName().replace('\\', '_');
             if (clean.isEmpty() || clean.equals(".") || clean.equals(".."))
                 clean = "track" + (copied + 1) + ".mp3";
             File target = uniqueMusicFile(folder, clean);
