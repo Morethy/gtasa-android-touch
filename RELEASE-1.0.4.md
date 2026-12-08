@@ -20,7 +20,7 @@ Andreas 1.0 folder.
 ### Drag-to-look camera
 
 The right half of the screen is a camera pad. Put a thumb anywhere there and
-drag: the ring appears under the thumb, and the distance moved since the last
+drag: nothing is drawn over the view, and the distance moved since the last
 animation frame is handed to the game as relative **mouse** motion — the same
 input the PC's third-person camera reads — so a quick swipe turns further than
 a slow one and a thumb at rest stops the camera. A fraction of a mouse count

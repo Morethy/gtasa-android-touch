@@ -276,7 +276,7 @@ errors.
 ### 1.0.4 — FPS counter, drag camera, every mission, minimap waypoint, plugins
 
 - **Drag-to-look camera.** Dragging anywhere on the right half of the screen
-  turns the camera: the ring appears under the thumb and the travel between
+  turns the camera, with nothing drawn over the view: the travel between
   animation frames is sent as relative mouse motion, which is what PC's
   third-person camera reads, so a quick swipe turns further and a resting
   thumb stops the camera. Whole mouse counts keep the fraction for the next
