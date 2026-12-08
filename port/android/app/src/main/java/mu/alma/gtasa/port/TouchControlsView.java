@@ -147,10 +147,13 @@ public class TouchControlsView extends View implements Runnable {
     private int leftAxisX, leftAxisY;
     private final boolean[] directionHeld = new boolean[4];
 
-    // the camera: a drag anywhere in the look half of the screen. The ring appears
-    // under the thumb, and the distance dragged each frame becomes right-stick travel.
-    private float lookHomeX, lookHomeY, lookRadius, lookKnobX, lookKnobY;
-    private float lookBaseX, lookBaseY, lookLastX, lookLastY, lookAccX, lookAccY;
+    // the camera: a drag anywhere in the look half of the screen, with nothing drawn
+    // over the view. The distance dragged each frame is sent to the game as relative
+    // mouse motion, the way the PC's mouse turns the third-person camera.
+    private float lookLastX, lookLastY, lookAccX, lookAccY;
+    // the fraction of a mouse count left over from the last frame, so a slow drag
+    // still adds up to whole counts instead of being rounded away
+    private float mouseRemX, mouseRemY;
     private int lookPointer = -1;
     private int rightAxisX, rightAxisY;
     private boolean lookTicking;
@@ -260,14 +263,6 @@ public class TouchControlsView extends View implements Runnable {
             knobY = stickY;
         }
 
-        lookRadius = unit * 0.115f * scale;
-        lookHomeX = w * 0.665f;
-        lookHomeY = h * 0.775f;
-        if (lookPointer == -1) {
-            lookKnobX = lookHomeX;
-            lookKnobY = lookHomeY;
-        }
-
         // the D-pad, low and a little right of the movement stick: the radar keeps the
         // bottom-left corner, and it is easy to reach without covering the stick
         float dpadCx = w * 0.360f;
@@ -339,12 +334,8 @@ public class TouchControlsView extends View implements Runnable {
         super.onDraw(canvas);
         int a = (int) (opacity * 255f);
 
-        // the left stick
+        // the left stick; the camera has no ring, so nothing covers the view
         drawStick(canvas, stickX, stickY, stickRadius, knobX, knobY, 0.42f, a);
-        // the camera ring appears under the thumb while it is dragging; with no finger
-        // there is nothing to cover the view
-        if (!frontend && lookPointer != -1)
-            drawStick(canvas, lookBaseX, lookBaseY, lookRadius, lookKnobX, lookKnobY, 0.42f, a);
 
         // the buttons
         for (Control c : controls) {
@@ -649,13 +640,9 @@ public class TouchControlsView extends View implements Runnable {
         }
 
         // everything else in the right part of the screen is the camera: drag anywhere,
-        // as on mobile San Andreas. The ring is drawn under the thumb while it is down.
+        // as on mobile San Andreas, and nothing is drawn under the thumb
         if (!frontend && lookPointer == -1) {
             lookPointer = id;
-            lookBaseX = Math.max(lookRadius, Math.min(x, getWidth() - lookRadius));
-            lookBaseY = Math.max(lookRadius, Math.min(y, getHeight() - lookRadius));
-            lookKnobX = x;
-            lookKnobY = y;
             beginLook(x, y);
         }
     }
@@ -747,16 +734,20 @@ public class TouchControlsView extends View implements Runnable {
     }
 
     private void releaseLook() {
+        if (lookPointer == -1 && lookAccX == 0f && lookAccY == 0f)
+            return;
         lookPointer = -1;
-        lookKnobX = lookBaseX = lookHomeX;
-        lookKnobY = lookBaseY = lookHomeY;
-        // Let run() send a last flick's travel (it may have arrived between two frames)
-        // and then settle the axis back to the centre. Without that last zero the game
-        // would keep reading the axis the last frame set, and the camera would drift.
-        if (!lookTicking) {
-            lookTicking = true;
-            postOnAnimation(this);
-        }
+        lookTicking = false;
+        removeCallbacks(this);
+        // A flick can end between two animation frames: send what is left before the
+        // drag state goes, or a short quick swipe would not turn the camera at all.
+        if (lookAccX != 0f || lookAccY != 0f)
+            sendLookMouse(lookAccX, lookAccY);
+        lookAccX = lookAccY = 0f;
+        // the right stick is no longer the camera, but leave it centred for an older
+        // game state or a pad that still reads it
+        setAxis(AXIS_RIGHT_X, 0);
+        setAxis(AXIS_RIGHT_Y, 0);
     }
 
     private boolean press(Control c) {
@@ -832,7 +823,7 @@ public class TouchControlsView extends View implements Runnable {
 
     private void updateLook(float x, float y) {
         // Drag-to-look: only the distance moved since the last event is the camera's
-        // travel. run() turns it into right-stick values once an animation frame, so a
+        // travel. run() sends it as relative mouse motion once an animation frame, so a
         // quick swipe turns further than a slow one and a resting thumb stops the camera.
         float dx = x - lookLastX;
         float dy = y - lookLastY;
@@ -844,23 +835,13 @@ public class TouchControlsView extends View implements Runnable {
             dy = -dy;
         lookAccX += dx;
         lookAccY += dy;
-
-        // the ring's knob follows the thumb, capped at the ring's edge
-        float shownX = (x - lookBaseX) / lookRadius;
-        float shownY = (y - lookBaseY) / lookRadius;
-        float length = (float) Math.hypot(shownX, shownY);
-        if (length > 1f) {
-            shownX /= length;
-            shownY /= length;
-        }
-        lookKnobX = lookBaseX + shownX * lookRadius * 0.70f;
-        lookKnobY = lookBaseY + shownY * lookRadius * 0.70f;
     }
 
     private void beginLook(float x, float y) {
         lookLastX = x;
         lookLastY = y;
         lookAccX = lookAccY = 0f;
+        mouseRemX = mouseRemY = 0f;
         if (!lookTicking) {
             lookTicking = true;
             postOnAnimation(this);
@@ -871,36 +852,35 @@ public class TouchControlsView extends View implements Runnable {
     @Override
     public void run() {
         if (lookPointer == -1) {
-            // The finger is up. Send whatever travel had not been sent yet (a quick
-            // flick), then settle the axis on the next frame.
-            if (lookAccX != 0f || lookAccY != 0f) {
-                setAxis(AXIS_RIGHT_X, clampAxis(lookAccX * 1100f * lookSensitivity));
-                setAxis(AXIS_RIGHT_Y, clampAxis(lookAccY * 1100f * lookSensitivity));
-                lookAccX = lookAccY = 0f;
-                postOnAnimation(this);
-                return;
-            }
             lookTicking = false;
-            setAxis(AXIS_RIGHT_X, 0);
-            setAxis(AXIS_RIGHT_Y, 0);
             return;
         }
-        // one pixel of drag is a few percent of the stick; 12 px in a frame is a
-        // comfortable turn at the launcher's default sensitivity
-        int vx = clampAxis(lookAccX * 1100f * lookSensitivity);
-        int vy = clampAxis(lookAccY * 1100f * lookSensitivity);
-        setAxis(AXIS_RIGHT_X, vx);
-        setAxis(AXIS_RIGHT_Y, vy);
+        // This frame's drag, as relative mouse motion. The game's mouse camera turns a
+        // pixel of mouse at a time, so quick swipes and slow ones behave the same way
+        // they do on the PC.
+        sendLookMouse(lookAccX, lookAccY);
         lookAccX = lookAccY = 0f;
         postOnAnimation(this);
     }
 
-    private static int clampAxis(float value) {
-        if (value > 32767f)
-            return 32767;
-        if (value < -32767f)
-            return -32767;
-        return (int) value;
+    /**
+     * The game's third-person camera reads the mouse, not the right stick: hand it the
+     * drag as whole mouse counts, keeping the fraction for the next frame. The PC's
+     * camera code takes mouse Y with its sign opposite to the screen's, so it is
+     * flipped here (the launcher's invert switches have already been applied).
+     */
+    private void sendLookMouse(float dx, float dy) {
+        dy = -dy;
+        dx *= lookSensitivity;
+        dy *= lookSensitivity;
+        dx += mouseRemX;
+        dy += mouseRemY;
+        int ix = (int) dx;
+        int iy = (int) dy;
+        mouseRemX = dx - ix;
+        mouseRemY = dy - iy;
+        if (ix != 0 || iy != 0)
+            SDLActivity.onNativeMouse(0, 2 /* ACTION_MOVE */, ix, iy, true);
     }
 
     private void setAxis(int axis, int value) {

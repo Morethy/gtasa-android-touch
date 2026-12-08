@@ -34,6 +34,7 @@
 #include <unistd.h>
 
 #include "Core/Camera.h"
+#include "Vehicles/Vehicle.h"
 #include "win/GameState.h"
 #include "win/osw.h"
 #include "win/win.h"
@@ -2014,7 +2015,13 @@ int main(int argc, char **argv)
     // IS_PC_USING_JOYPAD then take their controller path instead of waiting for a mouse
     // or keyboard that a phone does not have.
     FrontEndMenuManager.m_ControlMethod = CONTROL_METHOD_JOYPAD;
-    CCamera::m_bUseMouse3rdPerson = false;
+    // The camera is the mouse's, though: the touch overlay drags the view by sending
+    // relative mouse motion (window_sdl2.cpp's PortWindowGetMouseState feeds it to
+    // DirectInput), and PC's third-person camera only reads the mouse when this is set.
+    // Mouse steering and flying would turn the car from the same drag, so they stay off.
+    CCamera::m_bUseMouse3rdPerson = true;
+    CVehicle::m_bEnableMouseSteering = false;
+    CVehicle::m_bEnableMouseFlying = false;
 #endif
     ControlsManager.InitDefaultControlConfigMouse(MousePointerStateHelper.GetMouseSetUp(),
                                                   FrontEndMenuManager.m_ControlMethod == 0);
@@ -2049,7 +2056,10 @@ int main(int argc, char **argv)
     // gta_sa.set may remember the mouse from a file copied off a PC: the phone's pad
     // is still the controller the game has to see.
     FrontEndMenuManager.m_ControlMethod = CONTROL_METHOD_JOYPAD;
-    CCamera::m_bUseMouse3rdPerson = false;
+    // but the camera is the touch drag's, sent as relative mouse motion
+    CCamera::m_bUseMouse3rdPerson = true;
+    CVehicle::m_bEnableMouseSteering = false;
+    CVehicle::m_bEnableMouseFlying = false;
     // and its D-pad still answers conversations: right = yes, left = no
     EnsureTouchDPadBindings();
 #endif
@@ -2089,10 +2099,16 @@ int main(int argc, char **argv)
             // SDL_AndroidSendMessage posts them to GameActivity.onUnhandledMessage.
             {
                 // Keep the phone in console mode even if a copied gta_sa.set or the game's
-                // own menu says mouse: the overlay only speaks the pad's language.
-                if (FrontEndMenuManager.m_ControlMethod != CONTROL_METHOD_JOYPAD) {
+                // own menu says mouse: the overlay only speaks the pad's language. The
+                // camera still reads the mouse, which is how the drag reaches it; mouse
+                // steering and flying are off so a drag turns the head, not the car.
+                if (FrontEndMenuManager.m_ControlMethod != CONTROL_METHOD_JOYPAD ||
+                    !CCamera::m_bUseMouse3rdPerson || CVehicle::m_bEnableMouseSteering ||
+                    CVehicle::m_bEnableMouseFlying) {
                     FrontEndMenuManager.m_ControlMethod = CONTROL_METHOD_JOYPAD;
-                    CCamera::m_bUseMouse3rdPerson = false;
+                    CCamera::m_bUseMouse3rdPerson = true;
+                    CVehicle::m_bEnableMouseSteering = false;
+                    CVehicle::m_bEnableMouseFlying = false;
                 }
                 static int padState = -1;
                 int now = 0;

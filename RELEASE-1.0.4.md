@@ -19,14 +19,19 @@ Andreas 1.0 folder.
 
 ### Drag-to-look camera
 
-The right half of the screen is a camera pad now. Put a thumb anywhere there
-and drag: the ring appears under the thumb, and the distance moved since the
-last animation frame becomes right-stick travel, so a quick swipe turns
-further than a slow one and a thumb at rest stops the camera. The old fixed
-right stick is gone, so nothing covers the view when nobody is looking. The
-launcher gains **Camera sensitivity** and separate **Invert camera
-left/right** and **Invert camera up/down** switches, saved with the other
-settings and applied when the game starts.
+The right half of the screen is a camera pad. Put a thumb anywhere there and
+drag: the ring appears under the thumb, and the distance moved since the last
+animation frame is handed to the game as relative **mouse** motion — the same
+input the PC's third-person camera reads — so a quick swipe turns further than
+a slow one and a thumb at rest stops the camera. A fraction of a mouse count
+is carried to the next frame, so even a very slow drag moves the view instead
+of being rounded away, and a flick that ends between two frames is still sent
+when the thumb lifts. The old fixed right stick is gone, so nothing covers the
+view when nobody is looking. Mouse steering and mouse flying are switched off
+so the same drag turns the head, not the car. The launcher gains **Camera
+sensitivity** and separate **Invert camera left/right** and **Invert camera
+up/down** switches, saved with the other settings and applied when the game
+starts.
 
 ### D-pad, conversations and touch menus
 
@@ -47,10 +52,13 @@ confirmed by touch (Cross is Enter, Circle is Escape, Start is Escape/Pause).
 
 The game's settings can be a `gta_sa.set` copied from a PC, where the control
 method may be mouse and keyboard. The Android build forces
-`FrontEndMenuManager.m_ControlMethod = CONTROL_METHOD_JOYPAD` and
-`CCamera::m_bUseMouse3rdPerson = false` after the file is loaded and keeps
-them there every frame, so scripts that test `IS_PC_USING_JOYPAD` take their
-controller paths instead of waiting for a mouse the phone does not have.
+`FrontEndMenuManager.m_ControlMethod = CONTROL_METHOD_JOYPAD` after the file
+is loaded and keeps it there every frame, so scripts that test
+`IS_PC_USING_JOYPAD` take their controller paths instead of waiting for a
+keyboard the phone does not have. The camera is the exception:
+`CCamera::m_bUseMouse3rdPerson` is kept **true**, because the touch drag
+reaches the camera as relative mouse motion. Mouse steering and mouse flying
+are kept off, so a drag never steers the vehicle.
 
 ### FPS counter
 

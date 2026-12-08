@@ -276,11 +276,14 @@ errors.
 ### 1.0.4 — FPS counter, drag camera, every mission, minimap waypoint, plugins
 
 - **Drag-to-look camera.** Dragging anywhere on the right half of the screen
-  turns the camera, as on mobile San Andreas: the ring appears under the thumb
-  and the travel between animation frames becomes right-stick motion, so a
-  quick swipe turns further and a resting thumb stops the camera. The launcher
-  has camera sensitivity and separate left/right and up/down invert switches.
-  The old fixed right stick is gone.
+  turns the camera: the ring appears under the thumb and the travel between
+  animation frames is sent as relative mouse motion, which is what PC's
+  third-person camera reads, so a quick swipe turns further and a resting
+  thumb stops the camera. Whole mouse counts keep the fraction for the next
+  frame, and a flick that ends between frames is sent when the thumb lifts.
+  The launcher has camera sensitivity and separate left/right and up/down
+  invert switches. Mouse steering/flying stay off. The old fixed right stick
+  is gone.
 - **D-pad and conversations.** The overlay has a D-pad at the bottom left of
   the buttons: right is **yes**, left is **no** for conversations (girlfriends'
   invitations and the story's), up/down are the group/radio commands. While a
