@@ -87,7 +87,8 @@ files are missing or incomplete, the launcher tells you before starting.
   the same pad 0, and the game's own Controller Setup menu works.
 - **Launcher.** Resolution, fullscreen, OpenGL ES 2 driver, sound, on-screen
   controls, button size, opacity, camera sensitivity and both camera invert
-  axes are configurable.
+  axes are configurable. Its **Join the official Discord** button opens
+  <https://discord.gg/q7F2nTwqey> for builds, updates and support.
 - **Diagnostics.** `GTA-SA/port.log` mirrors stdout/stderr, and the launcher's
   **Copy log** button copies the end of it, so a freeze can be reported without
   adb.
@@ -272,6 +273,19 @@ errors.
 ---
 
 ## Release history
+
+### 1.0.5 — official Discord, mouse-based drag camera
+
+- **Official Discord.** The launcher has a **Join the official Discord**
+  button for builds, updates and support:
+  <https://discord.gg/q7F2nTwqey>. The address is shown under the button too,
+  for a phone with neither the Discord app nor a browser.
+- **Camera drag restored to mouse motion.** Each animation frame's drag is
+  sent as relative mouse counts (fraction carried, Y flipped as PC's camera
+  expects, flick flushed on release), and the camera reads the mouse again
+  while the game stays in joypad mode for scripts and conversations. Mouse
+  steering and flying are off. Nothing is drawn over the view.
+- Version `1.0.5` (versionCode 18), installing over 1.0.4.
 
 ### 1.0.4 — FPS counter, drag camera, every mission, minimap waypoint, plugins
 

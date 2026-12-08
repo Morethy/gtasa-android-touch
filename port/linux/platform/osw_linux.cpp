@@ -1948,7 +1948,7 @@ int main(int argc, char **argv)
     if (!PortSelectDataDirectory(&argc, argv))
         return 1;
 
-    // 1.0.4's Android build is unmodded: the modloader is not initialised, so nothing
+    // The Android build is unmodded: the modloader is not initialised, so nothing
     // in GTA-SA/modloader/ can replace a game file. The desktop builds keep it.
 #if !defined(__ANDROID__)
     PortModLoaderInitialise();

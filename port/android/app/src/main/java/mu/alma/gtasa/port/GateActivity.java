@@ -3,6 +3,7 @@ package mu.alma.gtasa.port;
 import android.Manifest;
 import android.app.Activity;
 import android.app.AlertDialog;
+import android.content.ActivityNotFoundException;
 import android.content.ClipData;
 import android.content.ClipboardManager;
 import android.content.Context;
@@ -57,6 +58,7 @@ import java.util.Set;
 public class GateActivity extends Activity {
 
     private static final int REQUEST_STORAGE = 1;
+    private static final String DISCORD_URL = "https://discord.gg/q7F2nTwqey";
 
     private SharedPreferences prefs;
 
@@ -329,6 +331,42 @@ public class GateActivity extends Activity {
         invertYSwitch = new Switch(this);
         invertYSwitch.setChecked(prefs.getBoolean(LauncherSettings.KEY_LOOK_INVERT_Y, false));
         addRow(root, "Invert camera up/down", invertYSwitch, false);
+
+        // community
+        addSection(root, "COMMUNITY");
+        Button discord = new Button(this);
+        discord.setText("Join the official Discord");
+        discord.setTextSize(16);
+        discord.setTypeface(discord.getTypeface(), android.graphics.Typeface.BOLD);
+        discord.setLetterSpacing(0.03f);
+        discord.setTextColor(0xFFFFFFFF);
+        GradientDrawable discordBackground = new GradientDrawable();
+        discordBackground.setColor(0xFF5865F2);
+        discordBackground.setCornerRadius(dp(6));
+        discordBackground.setStroke(dp(1), 0x66FFFFFF);
+        discord.setBackground(discordBackground);
+        LinearLayout.LayoutParams discordParams = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, dp(54));
+        discordParams.topMargin = dp(6);
+        discord.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                openDiscord();
+            }
+        });
+        root.addView(discord, discordParams);
+
+        TextView discordNote = text(
+                "Updates, new builds and support: discord.gg/q7F2nTwqey",
+                12, 0xFF8B969B, false);
+        discordNote.setPadding(0, dp(6), 0, dp(4));
+        discordNote.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                openDiscord();
+            }
+        });
+        root.addView(discordNote);
 
         // play
         Button play = new Button(this);
@@ -628,6 +666,18 @@ public class GateActivity extends Activity {
             Toast.makeText(this, "Could not write the launcher settings: " + e.getMessage(),
                     Toast.LENGTH_LONG).show();
             return false;
+        }
+    }
+
+    // ---- the community server ---------------------------------------------
+
+    private void openDiscord() {
+        try {
+            startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse(DISCORD_URL)));
+        } catch (ActivityNotFoundException e) {
+            Toast.makeText(this,
+                    "No browser or Discord app found. The invite is discord.gg/q7F2nTwqey",
+                    Toast.LENGTH_LONG).show();
         }
     }
 

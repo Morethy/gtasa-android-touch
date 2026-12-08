@@ -256,21 +256,25 @@ a commercial release. Back up your saves.
 **What you need:** your own PC GTA San Andreas 1.0 folder, copied to `/storage/emulated/0/GTA-SA/`. The APK contains
 no game assets.
 
-**Known limits:** `.asi` and CLEO plugins are compiled x86 Windows code and do not run on arm64; 1.0.4 does not load
+**Known limits:** `.asi` and CLEO plugins are compiled x86 Windows code and do not run on arm64; 1.0.5 does not load
 the modloader, so loose-file and replacement-data mods are ignored; the renderer is OpenGL ES 2 only; there is no
 online multiplayer.
 
-The latest release is 1.0.4, which adds drag-to-look camera control, an on-screen
+The latest release is 1.0.5, which adds the port's **official Discord server**
+(<https://discord.gg/q7F2nTwqey>, also a button in the launcher) and restores
+the drag-to-look camera to relative mouse motion, the input the PC's
+third-person camera reads. It keeps everything from 1.0.4: an on-screen
 D-pad that answers conversations (right = yes, left = no), a Rockstar-style
-launcher, cheaper real-time shadows and an FPS counter, fixes the black screen
-after switching apps or locking the phone, brings **Retry**/**Skip mission**
-back for every mission including scripted intros, marks minimap waypoints
-by tapping the radar, and drops the modloader so the game runs on its own data.
-It also loads native arm64 plugins with the folder and
-`global.ini` rules of
+launcher, cheaper real-time shadows and an FPS counter, the black-screen fix
+after switching apps or locking the phone, **Retry**/**Skip mission** on every
+mission including scripted intros, minimap waypoints by tapping the radar,
+and an unmodded game running on its own data. It also loads native arm64
+plugins with the folder and `global.ini` rules of
 [Ultimate ASI Loader](https://github.com/ThirteenAG/Ultimate-ASI-Loader);
 Windows `.asi` and CLEO plugins still cannot run. Its notes are in
-[RELEASE-1.0.4.md](RELEASE-1.0.4.md); 1.0.3 added mission retry and skip
+[RELEASE-1.0.5.md](RELEASE-1.0.5.md); 1.0.4 added the drag camera,
+conversations and the resume fix
+([RELEASE-1.0.4.md](RELEASE-1.0.4.md)), 1.0.3 added mission retry and skip
 ([RELEASE-1.0.3.md](RELEASE-1.0.3.md)), 1.0.2 added the first stage of the PC
 Mod Loader port ([RELEASE-1.0.2.md](RELEASE-1.0.2.md)), 1.0.1 added the folder
 picker ([RELEASE-1.0.1.md](RELEASE-1.0.1.md)), and 1.0 is in
