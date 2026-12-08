@@ -40,7 +40,7 @@ including what does *not* work.
 
 ## Quick start
 
-1. Install `GTA-SA-Port-1.0.7.apk` on an **arm64-v8a** phone running
+1. Install `GTA-SA-Port-1.0.6.apk` on an **arm64-v8a** phone running
    **Android 7.0 (API 24) or newer**.
 2. Copy your own **PC GTA San Andreas 1.0** folder anywhere you like. The
    default is:
@@ -295,7 +295,7 @@ errors.
 
 ## Release history
 
-### 1.0.7 — user tracks (your own music)
+### 1.0.6 — user tracks, Shadows setting, save files in the game folder
 
 - **User Track Player.** PC's own user track code now runs on Android: it scans
   the player's **User Tracks** folder into `sa-ufiles.dat`/`sa-utrax.dat`, and
@@ -307,10 +307,6 @@ errors.
   that is already there as `name (2).ext`. **Music folder** shows and copies
   the path for a file manager. MP3 decoding is minimp3 (CC0); OGG and WAV use
   the game's own decoders. `.wma`, `.m4a` and other formats still do not play.
-- Version `1.0.7` (versionCode 20), installing over 1.0.6.
-
-### 1.0.6 — Shadows setting, save files in the game folder
-
 - **Shadows: Low / Off / High** in the launcher (default Low), the only shadow
   setting the port has. Low cuts the expensive half of the shadow path — the
   baked map polys, half the real-time casters and every other camera update;
@@ -318,7 +314,8 @@ errors.
 - **Saves in `<game folder>/user`**, with the **SAVE FILES** card: the folder
   and its path, **Import saves** through the system file picker, **Export
   saves** to Downloads. Older builds' saves are copied over once.
-- Version `1.0.6` (versionCode 19), installing over 1.0.5.
+- Version `1.0.6` (versionCode 20), installing over the earlier 1.0.6
+  (versionCode 19) and 1.0.5.
 
 ### 1.0.5 — official Discord, mouse-based drag camera
 

@@ -172,7 +172,7 @@ public class TouchControlsView extends View implements Runnable {
     private long tapDownTime;
 
     /** Drawn on the overlay so a screenshot tells this build from an older one. */
-    private static final String BUILD_TAG = "PS PAD 1.0.7";
+    private static final String BUILD_TAG = "PS PAD 1.0.6";
 
     public TouchControlsView(Context context, float scale, float opacity, float lookSensitivity,
                              boolean invertLookX, boolean invertLookY) {

@@ -256,17 +256,17 @@ a commercial release. Back up your saves.
 **What you need:** your own PC GTA San Andreas 1.0 folder, copied to `/storage/emulated/0/GTA-SA/`. The APK contains
 no game assets.
 
-**Known limits:** `.asi` and CLEO plugins are compiled x86 Windows code and do not run on arm64; 1.0.7 does not load
+**Known limits:** `.asi` and CLEO plugins are compiled x86 Windows code and do not run on arm64; 1.0.6 does not load
 the modloader, so loose-file and replacement-data mods are ignored; user tracks play MP3, OGG and WAV only; the
 renderer is OpenGL ES 2 only; there is no online multiplayer.
 
-The latest release is 1.0.7, which adds the PC's **User Track Player**: the
-launcher's **Add music** button copies your own MP3, OGG or WAV files into
-`<game folder>/user/User Tracks`, and the radio's User Track Player station
-plays them, rescanned at every start. It keeps 1.0.6's real **Shadows**
-setting (Low, Off and High) and its **`<game folder>/user`** folder for saves,
-with **Import**/**Export saves** in the launcher; saves from older builds are
-moved over once.
+The latest release is 1.0.6 (versionCode 20), which adds the PC's **User Track
+Player**: the launcher's **Add music** button copies your own MP3, OGG or WAV
+files into `<game folder>/user/User Tracks`, and the radio's User Track Player
+station plays them, rescanned at every start. It also has the real
+**Shadows** setting (Low, Off and High) and the **`<game folder>/user`**
+folder for saves, with **Import**/**Export saves** in the launcher; saves from
+older builds are moved over once.
 It keeps everything from 1.0.5: the port's **official Discord server**
 (<https://discord.gg/q7F2nTwqey>, also a button in the launcher) and the
 drag-to-look camera that reads relative mouse motion, the input the PC's
@@ -278,8 +278,7 @@ minimap waypoints by tapping the radar, and an unmodded game running on its
 own data. It also loads native arm64 plugins with the folder and `global.ini`
 rules of [Ultimate ASI Loader](https://github.com/ThirteenAG/Ultimate-ASI-Loader);
 Windows `.asi` and CLEO plugins still cannot run. Its notes are in
-[RELEASE-1.0.7.md](RELEASE-1.0.7.md); 1.0.6 added shadows and the game-folder
-user files ([RELEASE-1.0.6.md](RELEASE-1.0.6.md)); 1.0.5 added the Discord server and the
+[RELEASE-1.0.6.md](RELEASE-1.0.6.md); 1.0.5 added the Discord server and the
 mouse camera ([RELEASE-1.0.5.md](RELEASE-1.0.5.md)), 1.0.4 added the drag
 camera, conversations and the resume fix
 ([RELEASE-1.0.4.md](RELEASE-1.0.4.md)), 1.0.3 added mission retry and skip
