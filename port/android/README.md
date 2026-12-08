@@ -60,7 +60,10 @@ including what does *not* work.
    `settings.ini` and the gallery — live in **`<game folder>/user`**, where a
    file manager can add a downloaded save. Reinstalling the APK keeps them;
    the launcher's **Save folder**, **Import saves** and **Export saves**
-   buttons work on the same folder.
+   buttons work on the same folder. The **MUSIC (USER TRACKS)** card's **Add
+   music** button copies MP3, OGG or WAV files into
+   `<game folder>/user/User Tracks`, where the radio's **User Track Player**
+   station plays them; the folder is rescanned on every start.
 
 The APK does not download anything and contains no Rockstar data. If the game
 files are missing or incomplete, the launcher tells you before starting.
@@ -79,6 +82,11 @@ files are missing or incomplete, the launcher tells you before starting.
   other Ogg streams decode. If a device's audio output misbehaves, the
   launcher's **Sound** switch runs the audio engine on OpenAL's silent null
   backend instead of freezing the game.
+- **User Track Player.** The PC's user tracks work: the launcher's **Add
+  music** button copies MP3 (minimp3), OGG (the game's Vorbis decoder) or WAV
+  files into `<game folder>/user/User Tracks`, and the radio's **User Track
+  Player** station plays them. The folder is rescanned at every start, so new
+  songs appear without a restart.
 - **PlayStation-style touch pad.** A virtual SDL game controller is attached at
   start, so the game runs in console/joypad mode even with no physical
   controller. The overlay draws the DualShock face diamond, shoulder bars,
@@ -218,6 +226,7 @@ with the APK.
 | Fullscreen | Hide the system bars and use the whole display. |
 | Driver | OpenGL ES 2 (system driver). Vulkan is not compiled in. |
 | Sound | On: OpenAL/OpenSL ES output. Off: silent null backend, for devices whose audio output freezes. |
+| Add music | Copies MP3, OGG or WAV files into `<game folder>/user/User Tracks` for the radio's **User Track Player**. **Music folder** shows and copies the path. |
 | On-screen controls | Show or hide the touch pad. |
 | FPS counter | Show the drawn frame rate in the top-left corner. On by default. |
 | Button size | 70% to 140%. |
@@ -281,6 +290,20 @@ errors.
 ---
 
 ## Release history
+
+### 1.0.7 — user tracks (your own music)
+
+- **User Track Player.** PC's own user track code now runs on Android: it scans
+  the player's **User Tracks** folder into `sa-ufiles.dat`/`sa-utrax.dat`, and
+  the radio's **User Track Player** station plays it with the same random,
+  sequential and radio play modes. The folder is `<game folder>/user/User
+  Tracks` and is rescanned at every start.
+- **Add music** in the launcher copies **MP3**, **OGG** or **WAV** files from
+  the system file picker (multiple at once) into that folder, keeping a name
+  that is already there as `name (2).ext`. **Music folder** shows and copies
+  the path for a file manager. MP3 decoding is minimp3 (CC0); OGG and WAV use
+  the game's own decoders. `.wma`, `.m4a` and other formats still do not play.
+- Version `1.0.7` (versionCode 20), installing over 1.0.6.
 
 ### 1.0.6 — Shadows setting, save files in the game folder
 

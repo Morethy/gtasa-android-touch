@@ -64,6 +64,7 @@ public class GateActivity extends Activity {
 
     private static final int REQUEST_STORAGE = 1;
     private static final int REQUEST_IMPORT_SAVES = 2;
+    private static final int REQUEST_ADD_MUSIC = 3;
     private static final String DISCORD_URL = "https://discord.gg/q7F2nTwqey";
 
     private SharedPreferences prefs;
@@ -316,6 +317,43 @@ public class GateActivity extends Activity {
         saveButtons.addView(exportSaves, new LinearLayout.LayoutParams(0,
                 ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
         root.addView(saveButtons, matchWrap());
+
+        // music: the PC's User Track Player reads <game folder>/user/User Tracks, so this only drops
+        // the player's own files there; the game rescans the folder on every start
+        addSection(root, "MUSIC (USER TRACKS)");
+        TextView musicNote = text(
+                "Add MP3, OGG or WAV files here and choose User Track Player on the radio. "
+                        + "The game rescans this folder each time it starts, so new songs appear "
+                        + "without a restart. Files are copied to <game folder>/user/User Tracks.",
+                12, 0xFF7D878D, false);
+        musicNote.setPadding(0, 0, 0, dp(6));
+        root.addView(musicNote);
+
+        LinearLayout musicButtons = new LinearLayout(this);
+        musicButtons.setOrientation(LinearLayout.HORIZONTAL);
+        Button addMusic = new Button(this);
+        addMusic.setText("Add music");
+        addMusic.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                addMusic();
+            }
+        });
+        Button musicFolder = new Button(this);
+        musicFolder.setText("Music folder");
+        musicFolder.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                showMusicFolder();
+            }
+        });
+        LinearLayout.LayoutParams musicButtonParams = new LinearLayout.LayoutParams(0,
+                ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
+        musicButtonParams.setMargins(0, 0, dp(8), 0);
+        musicButtons.addView(addMusic, musicButtonParams);
+        musicButtons.addView(musicFolder, new LinearLayout.LayoutParams(0,
+                ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        root.addView(musicButtons, matchWrap());
 
         // display
         addSection(root, "DISPLAY");
@@ -825,7 +863,8 @@ public class GateActivity extends Activity {
     @Override
     protected void onActivityResult(int requestCode, int resultCode, Intent data) {
         super.onActivityResult(requestCode, resultCode, data);
-        if (requestCode != REQUEST_IMPORT_SAVES || resultCode != RESULT_OK || data == null)
+        if ((requestCode != REQUEST_IMPORT_SAVES && requestCode != REQUEST_ADD_MUSIC)
+                || resultCode != RESULT_OK || data == null)
             return;
         List<Uri> uris = new ArrayList<Uri>();
         ClipData clip = data.getClipData();
@@ -835,10 +874,20 @@ public class GateActivity extends Activity {
         } else if (data.getData() != null) {
             uris.add(data.getData());
         }
-        int copied = copySaves(uris);
-        if (copied > 0)
-            Toast.makeText(this, "Imported " + copied + " save" + (copied == 1 ? "" : "s")
-                    + " into " + saveFolder().getAbsolutePath(), Toast.LENGTH_LONG).show();
+        if (requestCode == REQUEST_IMPORT_SAVES) {
+            int copied = copySaves(uris);
+            if (copied > 0)
+                Toast.makeText(this, "Imported " + copied + " save" + (copied == 1 ? "" : "s")
+                        + " into " + saveFolder().getAbsolutePath(), Toast.LENGTH_LONG).show();
+        } else {
+            int[] copied = copyMusic(uris);
+            String text = copied[0] == 0 ? "No music added"
+                    : "Added " + copied[0] + " track" + (copied[0] == 1 ? "" : "s");
+            if (copied[1] > 0)
+                text += " \u00b7 skipped " + copied[1] + " file"
+                        + (copied[1] == 1 ? "" : "s") + " (only MP3, OGG and WAV play)";
+            Toast.makeText(this, text, Toast.LENGTH_LONG).show();
+        }
     }
 
     /** Copies picked files into the save folder as GTASAsf1.b … GTASAsf8.b. Returns how many were copied. */
@@ -920,6 +969,123 @@ public class GateActivity extends Activity {
         Toast.makeText(this, copied == 0 ? "No saves to export yet"
                 : "Exported " + copied + " save" + (copied == 1 ? "" : "s") + " to "
                         + outDir.getAbsolutePath(), Toast.LENGTH_LONG).show();
+    }
+
+    // ---- music (the PC's User Track Player) ---------------------------------
+
+    /** The player's music folder: <game folder>/user/User Tracks (InitUserDirectories makes it too). */
+    private File musicFolder() {
+        return new File(saveFolder(), "User Tracks");
+    }
+
+    private void addMusic() {
+        if (!hasStorageAccess()) {
+            showStorageDialog();
+            return;
+        }
+        Intent intent = new Intent(Intent.ACTION_OPEN_DOCUMENT);
+        intent.addCategory(Intent.CATEGORY_OPENABLE);
+        intent.setType("audio/*");
+        intent.putExtra(Intent.EXTRA_ALLOW_MULTIPLE, true);
+        intent.putExtra(Intent.EXTRA_MIME_TYPES, new String[]{
+                "audio/mpeg", "audio/mp3", "audio/ogg", "application/ogg",
+                "audio/wav", "audio/wave", "audio/x-wav"});
+        try {
+            startActivityForResult(intent, REQUEST_ADD_MUSIC);
+        } catch (ActivityNotFoundException e) {
+            Toast.makeText(this, "No file picker found on this device", Toast.LENGTH_LONG).show();
+        }
+    }
+
+    private void showMusicFolder() {
+        final String path = musicFolder().getAbsolutePath();
+        new AlertDialog.Builder(this)
+                .setTitle("User tracks")
+                .setMessage(path + "\n\n"
+                        + "Put MP3, OGG or WAV files here (or tap Add music). In the game, choose "
+                        + "the User Track Player radio station. The list is rebuilt every time the "
+                        + "game starts.")
+                .setPositiveButton("Copy path", new DialogInterface.OnClickListener() {
+                    @Override
+                    public void onClick(DialogInterface dialog, int which) {
+                        ClipboardManager clipboard =
+                                (ClipboardManager) getSystemService(Context.CLIPBOARD_SERVICE);
+                        clipboard.setPrimaryClip(ClipData.newPlainText("GTA SA Port user tracks", path));
+                        Toast.makeText(GateActivity.this, "Music folder path copied",
+                                Toast.LENGTH_SHORT).show();
+                    }
+                })
+                .setNegativeButton("Close", null)
+                .show();
+    }
+
+    /** Copies picked audio files into User Tracks: {added, skipped}. */
+    private int[] copyMusic(List<Uri> uris) {
+        File folder = musicFolder();
+        if (!folder.isDirectory() && !folder.mkdirs()) {
+            Toast.makeText(this, "Could not create " + folder.getAbsolutePath()
+                    + ". Grant storage access.", Toast.LENGTH_LONG).show();
+            return new int[]{0, uris.size()};
+        }
+        int copied = 0;
+        int skipped = 0;
+        for (Uri uri : uris) {
+            String name = displayName(uri);
+            if (!isMusicFile(name)) {
+                skipped++;
+                continue;
+            }
+            String clean = new File(name).getName();
+            if (clean.isEmpty() || clean.equals(".") || clean.equals(".."))
+                clean = "track" + (copied + 1) + ".mp3";
+            File target = uniqueMusicFile(folder, clean);
+            InputStream in = null;
+            OutputStream out = null;
+            try {
+                in = getContentResolver().openInputStream(uri);
+                if (in == null)
+                    throw new IOException("no stream");
+                out = new FileOutputStream(target);
+                byte[] buffer = new byte[16384];
+                int count;
+                while ((count = in.read(buffer)) > 0)
+                    out.write(buffer, 0, count);
+                copied++;
+            } catch (IOException e) {
+                skipped++;
+                if (target.isFile())
+                    target.delete();
+                Toast.makeText(this, "Could not read " + name + ": " + e.getMessage(),
+                        Toast.LENGTH_LONG).show();
+            } finally {
+                closeQuietly(in);
+                closeQuietly(out);
+            }
+        }
+        return new int[]{copied, skipped};
+    }
+
+    private static boolean isMusicFile(String name) {
+        if (name == null)
+            return false;
+        String lower = name.toLowerCase(java.util.Locale.US);
+        return lower.endsWith(".mp3") || lower.endsWith(".ogg") || lower.endsWith(".wav");
+    }
+
+    /** "song.mp3", then "song (2).mp3" if it is already there. */
+    private static File uniqueMusicFile(File folder, String name) {
+        File target = new File(folder, name);
+        if (!target.exists())
+            return target;
+        int dot = name.lastIndexOf('.');
+        String base = dot > 0 ? name.substring(0, dot) : name;
+        String extension = dot > 0 ? name.substring(dot) : "";
+        for (int i = 2; i < 1000; i++) {
+            target = new File(folder, base + " (" + i + ")" + extension);
+            if (!target.exists())
+                return target;
+        }
+        return new File(folder, base + " (new)" + extension);
     }
 
     /** GTASAsfN.b (any case) -> N, though GTASA's own are 1…8; -1 for anything else. */

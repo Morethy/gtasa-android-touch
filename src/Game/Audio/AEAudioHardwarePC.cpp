@@ -832,7 +832,14 @@ Bool8 CAEAudioHardware::Initialise()
     m_nRequestedChannelSoundFlagsList[0] = AE_CHANNEL_FRONT_END | AE_CHANNEL_UNCOMPRESSABLE | AE_CHANNEL_UNDUCKABLE |
                                            AE_CHANNEL_MUSIC_MASTERED | AE_CHANNEL_STREAM;
 
-    if (FrontEndMenuManager.m_PrefsAutoMediaScan)
+#if defined(__ANDROID__)
+    // The phone has no easy way to press "Scan user tracks": the launcher's Add music button drops
+    // files in <user>/User Tracks, so every start rescans them (AEUserRadioTrackManager.cpp).
+    const bool ShouldScanUserTracks = true;
+#else
+    const bool ShouldScanUserTracks = FrontEndMenuManager.m_PrefsAutoMediaScan;
+#endif
+    if (ShouldScanUserTracks)
     {
         userTracksStuff.startUtraxThread();
 

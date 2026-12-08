@@ -28,6 +28,9 @@ include(${PORT_LINUX}/platform-units.cmake)
 # PC's audio device units are compiled as they are on OpenAL (audio/dsound_openal.cpp),
 # so they stay out of the replaced-units list.
 list(REMOVE_ITEM GTASA_PLATFORM_UNITS ${GTASA_AUDIO_DEVICE_UNITS})
+# The user track player is PC's own code here too, with audio/usertracks_minimp3.cpp's MP3
+# decoder for its QuickTime half (.ogg and .wav are the game's own decoders).
+list(REMOVE_ITEM GTASA_PLATFORM_UNITS src/Game/Audio/AEUserRadioTrackManager.cpp)
 
 # ---- sources -------------------------------------------------------------
 
@@ -168,7 +171,7 @@ set(PLATFORM_GAME_SOURCES
     ${PORT_LINUX}/platform/aliases.cpp
     ${WINDOW_SOURCE}
     ${RENDER_SOURCE}
-    ${PORT_LINUX}/stubs/usertracks_null.cpp)
+    ${REPO_ROOT}/port/android/audio/usertracks_minimp3.cpp)
 set(PLATFORM_SOURCES
     ${PORT_LINUX}/platform/win32.cpp
     ${PORT_LINUX}/platform/crt.c
@@ -192,6 +195,10 @@ target_include_directories(gtasa_platform PRIVATE ${REPO_ROOT}/src/Game ${REPO_R
 foreach(source ${PLATFORM_GAME_SOURCES})
     set_property(SOURCE ${source} APPEND PROPERTY COMPILE_OPTIONS ${GAME_CXX_OPTIONS})
 endforeach()
+# minimp3's headers are C99 and use newer C++'s std::vector
+set_property(SOURCE ${REPO_ROOT}/port/android/audio/usertracks_minimp3.cpp
+             APPEND PROPERTY COMPILE_OPTIONS -std=gnu++11)
+target_include_directories(gtasa_platform PRIVATE ${REPO_ROOT}/port/android/third_party/minimp3)
 set_property(SOURCE ${PORT_LINUX}/platform/diagnostics.cpp APPEND PROPERTY COMPILE_DEFINITIONS GTASA_PORT_SDL2)
 set_property(SOURCE ${PORT_LINUX}/stubs/render_null.cpp APPEND PROPERTY COMPILE_DEFINITIONS GTASA_PORT_GLES2)
 
