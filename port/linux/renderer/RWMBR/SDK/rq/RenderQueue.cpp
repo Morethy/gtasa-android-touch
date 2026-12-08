@@ -18,8 +18,9 @@ extern "C" int AndroidPausedAck;
 // PC's bawines2.cpp skips a frame's swap while this is set; a resume sets it
 extern "C" int skipFrame;
 // the window layer (platform/window_sdl2.cpp): whether the context is bound to
-// the window on this thread
+// the window on this thread, and whether that window has a surface again
 bool PortWindowGLContextCurrent();
+bool PortWindowGLSurfaceReady();
 #endif
 
 // PC: the commands are the selected backend's (RQBackend.h, #4685), but for rqFree and rqCopy, this file's
@@ -233,19 +234,30 @@ unsigned int GraphicsThread(void *data)
             while (IsAndroidPaused)
                 OS_ThreadSleep(10000);
 #if defined(__ANDROID__)
-            // the surface can be made after the activity resumes: bind until the
-            // window has one
-            for (int attempt = 0; attempt < 500; attempt++)
+            // The surface is recreated after the activity resumes, and a surfaceless
+            // context can still be made current: bind only when both the context and the
+            // new EGL surface are there, or every frame goes into a dead surface (black).
+            bool ready = false;
+            for (int attempt = 0; attempt < 1500; attempt++)
             {
+                if (__atomic_load_n(&IsAndroidPaused, __ATOMIC_SEQ_CST))
+                    break;
                 // SDL's own restore on the game's thread can have taken the context
                 // while this thread still believes it is current (SDL skips the EGL
                 // call then): let go first, so the bind is really made
                 OS_ThreadUnmakeCurrent();
                 OS_ThreadMakeCurrent();
-                if (PortWindowGLContextCurrent())
+                if (PortWindowGLContextCurrent() && PortWindowGLSurfaceReady())
+                {
+                    ready = true;
                     break;
+                }
                 OS_ThreadSleep(20000);
             }
+            if (getenv("GTASA_PORT_TRACE"))
+                fprintf(stderr, "android: resume context %s, surface %s\n",
+                        PortWindowGLContextCurrent() ? "bound" : "not bound",
+                        ready ? "ready" : "not ready");
             // the first frame after the return is drawn but not presented: it can be
             // a frame the surface before the pause never finished showing
             skipFrame = 1;

@@ -3,6 +3,7 @@ package mu.alma.gtasa.port;
 import android.content.SharedPreferences;
 import android.graphics.Color;
 import android.graphics.Typeface;
+import android.graphics.drawable.GradientDrawable;
 import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
@@ -54,7 +55,9 @@ public class GameActivity extends SDLActivity {
             controls = new TouchControlsView(this,
                     prefs.getInt(LauncherSettings.KEY_CONTROL_SCALE, 100) / 100f,
                     prefs.getInt(LauncherSettings.KEY_CONTROL_OPACITY, 55) / 100f,
-                    prefs.getInt(LauncherSettings.KEY_LOOK_SENSITIVITY, 100) / 100f);
+                    prefs.getInt(LauncherSettings.KEY_LOOK_SENSITIVITY, 100) / 100f,
+                    prefs.getBoolean(LauncherSettings.KEY_LOOK_INVERT_X, false),
+                    prefs.getBoolean(LauncherSettings.KEY_LOOK_INVERT_Y, false));
             mLayout.addView(controls,
                     new ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT,
                             ViewGroup.LayoutParams.MATCH_PARENT));
@@ -66,12 +69,17 @@ public class GameActivity extends SDLActivity {
             float density = getResources().getDisplayMetrics().density;
             fpsView = new TextView(this);
             fpsView.setText("-- FPS");
-            fpsView.setTextColor(0xCCFFFFFF);
+            fpsView.setTextColor(0xFFF3D27A);
             fpsView.setTextSize(12);
-            fpsView.setTypeface(Typeface.MONOSPACE);
+            fpsView.setTypeface(Typeface.MONOSPACE, Typeface.BOLD);
             fpsView.setShadowLayer(2f, 0f, 0f, Color.BLACK);
-            fpsView.setPadding((int) (5 * density), (int) (2 * density),
-                    (int) (5 * density), (int) (2 * density));
+            fpsView.setPadding((int) (7 * density), (int) (2 * density),
+                    (int) (7 * density), (int) (2 * density));
+            GradientDrawable fpsBackground = new GradientDrawable();
+            fpsBackground.setColor(0x99101418);
+            fpsBackground.setCornerRadius(5 * density);
+            fpsBackground.setStroke((int) Math.max(1, density), 0x66F3D27A);
+            fpsView.setBackground(fpsBackground);
             RelativeLayout.LayoutParams params = new RelativeLayout.LayoutParams(
                     ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
             params.addRule(RelativeLayout.ALIGN_PARENT_TOP);
@@ -121,7 +129,8 @@ public class GameActivity extends SDLActivity {
         if (command == COMMAND_USER + 1 && param instanceof Integer) {
             int state = (Integer) param;
             if (controls != null)
-                controls.setGameState((state & 1) != 0, (state & 2) != 0, (state & 4) != 0);
+                controls.setGameState((state & 1) != 0, (state & 2) != 0, (state & 4) != 0,
+                        (state & 8) != 0);
             return true;
         }
         // The game reports a failed mission: (failures << 1) | skipAvailable, or

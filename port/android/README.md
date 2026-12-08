@@ -15,7 +15,7 @@ is deliberately blunt about that.
 ## A note on how this was built: it is vibecoded
 
 **This port is vibecoded.** The Android layer, the launcher, the PlayStation
-touch overlay, the build scripts, the modloader glue, and a large part of the
+touch overlay, the build scripts, and a large part of the
 debugging were written with heavy AI assistance: describe the goal, generate
 code, build it in CI, read the errors, iterate. It is not a hand-polished
 commercial emulator, and it is not the work of a team of Android engine
@@ -79,20 +79,15 @@ files are missing or incomplete, the launcher tells you before starting.
 - **PlayStation-style touch pad.** A virtual SDL game controller is attached at
   start, so the game runs in console/joypad mode even with no physical
   controller. The overlay draws the DualShock face diamond, shoulder bars,
-  Start/Select and L3/R3. The left stick moves, the right stick turns the
-  camera, and the face buttons use the console mapping.
+  D-pad, Start/Select and L3/R3. The left thumb moves; dragging anywhere on the
+  right half turns the camera, as on mobile San Andreas, with the ring drawn
+  under the thumb. The face buttons use the console mapping, and the D-pad
+  answers conversations (right = yes, left = no) and navigates menus.
 - **Physical controllers.** A paired Bluetooth or USB controller is merged into
   the same pad 0, and the game's own Controller Setup menu works.
-- **Modloader files.** `GTA-SA/modloader/` supports one folder per PC mod:
-  loose `.dff`, `.txd`, `.col`, `.ifp`, `.rrr` and binary `.ipl` files are
-  packed into `models/modloader.img` and read before `gta3.img`; other files
-  the game opens by name (`.cfg`, `.dat`, `.ide`, sound banks, ...) are taken
-  from the mod;
-  flat data files (`gta.dat`, `handling.cfg`, `surface.dat`, ...) are merged
-  line by line, so a mod can ship only the lines it changes; and an `.img` a
-  mod ships is opened instead of the game's.
 - **Launcher.** Resolution, fullscreen, OpenGL ES 2 driver, sound, on-screen
-  controls, button size, opacity and look sensitivity are configurable.
+  controls, button size, opacity, camera sensitivity and both camera invert
+  axes are configurable.
 - **Diagnostics.** `GTA-SA/port.log` mirrors stdout/stderr, and the launcher's
   **Copy log** button copies the end of it, so a freeze can be reported without
   adb.
@@ -108,12 +103,15 @@ PlayStation symbols; the game's own Controller Setup menu can rebind them.
 
 | Pad control | On foot | In a vehicle |
 |---|---|---|
-| Left stick | Move (analog walk to sprint) | Steer |
-| Right stick | Turn the camera | Turn the camera |
+| Left thumb (screen) | Move (analog walk to sprint) | Steer |
+| Drag on the right half | Turn the camera | Turn the camera |
 | Cross | Fire | Accelerate |
 | Square | Sprint | Brake / reverse |
 | Triangle | Jump | Handbrake |
 | Circle | Enter / exit a vehicle | Exit the vehicle |
+| D-pad right | Yes (conversations) | Next radio station |
+| D-pad left | No (conversations) | Previous radio station |
+| D-pad up / down | — | Radio station / group commands |
 | L1 | Answer phone / alternate fire | Alternate fire |
 | R1 | Aim / lock target | Handbrake |
 | L2 | Cycle weapon left | Look left |
@@ -124,8 +122,8 @@ PlayStation symbols; the game's own Controller Setup menu can rebind them.
 | Start | Pause | Pause |
 
 In the PC front-end the overlay sends the arrow keys, Enter and Escape that the
-menus already understand. The right stick is hidden there because the
-front-end does not use it.
+menus already understand; the D-pad is touch navigation there. The camera ring
+is not drawn in the front-end, where it has nothing to turn.
 
 The touch layout can be resized and faded in the launcher. A real controller
 still works alongside the touch pad.
@@ -134,75 +132,17 @@ still works alongside the touch pad.
 
 ## Mods
 
-### What modloader supports
+### 1.0.4 is an unmodded build
 
-Put PC mods in `GTA-SA/modloader/`, one folder per mod, laid out as PC
-modloader expects:
+This private test build does **not** load `GTA-SA/modloader/`: the folder may
+exist, but its files are ignored, as are loose `.dff`/`.txd`/`.col` files and
+replacement data lines. The modloader glue was removed for 1.0.4 so that a
+mission, a cutscene or the girlfriend conversations can be tested against the
+game's own data only.
 
-```
-GTA-SA/modloader/My car mod/infernus.dff
-GTA-SA/modloader/My car mod/infernus.txd
-GTA-SA/modloader/Handling/data/handling.cfg
-```
-
-On start the port scans the folder before the game opens anything:
-
-- every loose `.dff`, `.txd`, `.col`, `.ifp`, `.rrr` and binary `.ipl` is
-  packed into `models/modloader.img`, which the streaming code reads
-  **before** `gta3.img`, so a model or texture with the same name wins. A
-  text `.ipl` is not packed (the game would read it as a binary map); it is
-  opened by name like other data files;
-- the flat data files — `gta.dat`, `default.dat`, `handling.cfg`,
-  `pedstats.dat`, `surface.dat`, `surfinfo.dat`, `surfaud.dat` — are
-  **merged line by line** into the game's own file, the way PC modloader's
-  `std.data` does. A mod can ship only the lines it changes: one `INFERNUS`
-  line in `handling.cfg`, one `IMG` line in `gta.dat`, one surface. The merged
-  copies go in `models/modloader_data/`, and the game is handed those
-  instead. Files with multi-line or sectioned entries (`weapon.dat`,
-  `melee.dat`, `carmods.dat`, `object.dat`, `fistfite.dat`) are replaced
-  whole, not merged;
-- any other file the game opens by name (`.cfg`, `.dat`, `.ide`, `.ipl`, sound
-  banks, ...) is opened from the mod instead, whether the mod mirrors the
-  game's folders or only contains the file name;
-- an `.img` a mod ships is opened instead of the game's, including a whole
-  replacement `gta3.img` (PC modloader's `std.img` behaviour);
-- `modloader.ini` in the `modloader` folder is read for load **priority** and
-  to **disable** a mod without deleting it (PC modloader's format);
-- the archive is cached and only rewritten when a mod file changes, and the
-  launcher shows how many files it found.
-
-This works for mods that replace files: cars, skins, weapons, textures,
-handling and other data lines, new `ide`/`ipl` map entries with their files.
-When two mods replace the same file or line, the one later in priority order
-(and then in folder-name order) wins. Archives (`.zip`, `.rar`, `.7z`) must be
-extracted first. Restart the game after adding or changing mods.
-
-### modloader.ini
-
-PC modloader writes `modloader.ini` in the `modloader` folder. The port reads
-the two sections that decide what loads:
-
-```ini
-[Profiles.Default.Priority]
-My car mod = 50
-
-[Profiles.Default.IgnoreMods]
-Broken map = 1
-```
-
-A higher priority loads later, so it wins when two mods replace the same file
-or line. `IgnoreMods` skips a mod without deleting it. A mod is named by its
-folder, or by its file name (without the extension) for a file at the
-`modloader` root. The older top-level `[Priority]` and `[IgnoreMods]` sections
-are accepted too. The launcher log says how many mods were disabled.
-
-Structured data files (`ide`, `ipl`, `timecyc.dat`, `water.dat`, `plants.dat`,
-`popcycle.dat`, `fonts.dat`) are still replaced whole, not merged: their
-syntax is not line-independent, and mods ship them complete.
-
-A mod that ships a whole replacement `gta3.img` is now used as-is. That is a
-second full archive, so only use one whose contents you trust; a partial or
-broken `gta3.img` breaks streaming.
+File-replacement mods, CLEO scripts and PC `.asi` plugins are all unsupported
+in this build. Native arm64 plugins are the exception and still load (see
+below).
 
 ### Why `.asi` and CLEO plugins do not run
 
@@ -241,7 +181,7 @@ library (`.so`, or an `.asi` that is really an ELF library) with one export:
 extern "C" void InitializeASI(void);
 ```
 
-The loader calls it once, after the game folder and the modloader are known and
+The loader calls it once, after the game folder is known and
 before the game opens anything, exactly as Ultimate ASI Loader calls a DLL's
 `InitializeASI`. The plugin sees the port's symbols, because the loader opens it
 with `RTLD_GLOBAL`, as Windows' `LoadLibrary` lets a plugin see the game's.
@@ -333,18 +273,33 @@ errors.
 
 ## Release history
 
-### 1.0.4 — FPS counter, resume fix, every mission, minimap waypoint, plugins
+### 1.0.4 — FPS counter, drag camera, every mission, minimap waypoint, plugins
 
+- **Drag-to-look camera.** Dragging anywhere on the right half of the screen
+  turns the camera, as on mobile San Andreas: the ring appears under the thumb
+  and the travel between animation frames becomes right-stick motion, so a
+  quick swipe turns further and a resting thumb stops the camera. The launcher
+  has camera sensitivity and separate left/right and up/down invert switches.
+  The old fixed right stick is gone.
+- **D-pad and conversations.** The overlay has a D-pad at the bottom left of
+  the buttons: right is **yes**, left is **no** for conversations (girlfriends'
+  invitations and the story's), up/down are the group/radio commands. While a
+  conversation waits for an answer the two arrows are labelled YES and NO. In
+  the front-end the D-pad sends the arrow keys, so menus are touch-operable.
+- **Console mode, always.** The Android build forces the joypad control method
+  after the settings load and every frame, so the game, its menus and its
+  scripts see `IS_PC_USING_JOYPAD` even when a copied `gta_sa.set` says mouse.
+- **No black screen after returning.** `SDL_HINT_VIDEO_EXTERNAL_CONTEXT` stops
+  SDL backing up a context its own thread does not own, and the render thread
+  rebinds only when the window has a real EGL surface again, not merely a
+  surfaceless context. `port.log` reports the resume state under
+  `GTASA_PORT_TRACE`.
+- **Cheaper real-time shadows.** The shadow resample camera is 32 x 32, two
+  blur passes instead of four, and each shadow's camera updates every other
+  frame, so the game's **Shadows** setting no longer drops frames on a phone.
 - **FPS counter.** The native loop samples `CTimer::m_FrameCounter` once a
   second and the Android overlay shows it top-left; the launcher's **FPS
   counter** switch turns it off.
-- **No black screen after returning.** `onPause`/`onResume` now tell the game
-  thread (new JNI, `PortAndroidActivityPaused`). Before Android destroys the
-  surface, the render thread releases the GL context and acknowledges; on
-  return it rebinds with a forced unmake/make (SDL's own restore can steal the
-  context on the wrong thread), checks the binding and skips one frame.
-  Switching apps or locking the phone and coming back no longer leaves a black
-  screen.
 - **Retry and skip on every mission.** The intro-script exception from the
   1.0.4 test build is gone: a failed mission always offers **Retry**, and
   **Skip mission** after three failures, including the first bike ride. The prompt now also fires if
@@ -356,9 +311,11 @@ errors.
   waypoint instead of backing out.
 - **Physical Start pauses.** A physical controller's **Start** sends keyboard
   **Escape**, as the touch Start does.
-- **Mobile-style buttons.** Larger, white-rimmed face buttons on dark discs,
-  the way the original mobile port draws them; shoulders, Start and Select
-  stay dimmer.
+- **Rockstar-style launcher.** The launcher is a dark gold-and-black screen
+  with the game's name set out like a title card, card rows for the settings
+  and a gold **PLAY** bar; the FPS readout matches it.
+- **No modloader.** This build does not initialise the modloader: files in
+  `GTA-SA/modloader/` are ignored so the game runs on its own data.
 - **Native plugins, Ultimate ASI Loader's way.** Arm64 `.so`/ELF `.asi` plugins
   with an `InitializeASI` export load from the game folder, `scripts/`,
   `plugins/` and `update/`, with `global.ini`'s `[GlobalSets]` options; Windows

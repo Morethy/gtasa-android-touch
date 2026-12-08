@@ -249,21 +249,24 @@ x86-64 and arm64 builds, and the CI.
 ## Android port
 
 `port/android/` builds the game as a sideloadable arm64 Android APK with a launcher, a PlayStation-style touch pad,
-physical-controller support, OpenAL/OpenSL ES sound and the modloader file behaviour. It is **vibecoded**: the Android
+physical-controller support and OpenAL/OpenSL ES sound. It is **vibecoded**: the Android
 layer, launcher, overlay and much of the debugging were written with heavy AI assistance, and it is a hobby port, not
 a commercial release. Back up your saves.
 
 **What you need:** your own PC GTA San Andreas 1.0 folder, copied to `/storage/emulated/0/GTA-SA/`. The APK contains
 no game assets.
 
-**Known limits:** `.asi` and CLEO plugins are compiled x86 Windows code and do not run on arm64; whole-`gta3.img`
-replacement mods are skipped; the renderer is OpenGL ES 2 only; there is no online multiplayer. Loose-file mods
-(`.dff`, `.txd`, `.col`, `.ipl`, `.ifp`, `.rrr` and data files) do work.
+**Known limits:** `.asi` and CLEO plugins are compiled x86 Windows code and do not run on arm64; 1.0.4 does not load
+the modloader, so loose-file and replacement-data mods are ignored; the renderer is OpenGL ES 2 only; there is no
+online multiplayer.
 
-The latest release is 1.0.4, which adds an FPS counter, fixes the black screen
+The latest release is 1.0.4, which adds drag-to-look camera control, an on-screen
+D-pad that answers conversations (right = yes, left = no), a Rockstar-style
+launcher, cheaper real-time shadows and an FPS counter, fixes the black screen
 after switching apps or locking the phone, brings **Retry**/**Skip mission**
-back for every mission including scripted intros, and marks minimap waypoints
-by tapping the radar. It also loads native arm64 plugins with the folder and
+back for every mission including scripted intros, marks minimap waypoints
+by tapping the radar, and drops the modloader so the game runs on its own data.
+It also loads native arm64 plugins with the folder and
 `global.ini` rules of
 [Ultimate ASI Loader](https://github.com/ThirteenAG/Ultimate-ASI-Loader);
 Windows `.asi` and CLEO plugins still cannot run. Its notes are in

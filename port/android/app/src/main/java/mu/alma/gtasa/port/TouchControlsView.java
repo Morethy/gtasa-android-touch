@@ -44,7 +44,7 @@ import java.util.List;
  * touch, a lost pointer, the activity pausing, losing focus or being hidden all release every
  * button and centre every stick, so a missed ACTION_UP can't leave CJ walking.
  */
-public class TouchControlsView extends View {
+public class TouchControlsView extends View implements Runnable {
 
     // SDL_GameControllerAxis: the pads a game controller has
     private static final int AXIS_LEFT_X = 0, AXIS_LEFT_Y = 1, AXIS_RIGHT_X = 2, AXIS_RIGHT_Y = 3;
@@ -54,6 +54,7 @@ public class TouchControlsView extends View {
     private static final int PAD_A = 0, PAD_B = 1, PAD_X = 2, PAD_Y = 3;
     private static final int PAD_BACK = 4, PAD_START = 6, PAD_LEFT_STICK = 7, PAD_RIGHT_STICK = 8;
     private static final int PAD_LEFT_SHOULDER = 9, PAD_RIGHT_SHOULDER = 10;
+    private static final int PAD_DPAD_UP = 11, PAD_DPAD_RIGHT = 12, PAD_DPAD_DOWN = 13, PAD_DPAD_LEFT = 14;
 
     // SDL's virtual pad keeps a released trigger at the bottom of its travel (-32768); 0 is
     // the middle. The game treats the middle of the travel as a press, and both triggers
@@ -61,9 +62,10 @@ public class TouchControlsView extends View {
     private static final int TRIGGER_RELEASED = -32768;
     private static final int TRIGGER_PRESSED = 32767;
 
-    // the PlayStation symbols drawn inside the face buttons
+    // the PlayStation symbols drawn inside the face buttons, and the D-pad's arrows
     private static final int SYMBOL_NONE = 0, SYMBOL_TRIANGLE = 1, SYMBOL_CIRCLE = 2,
-            SYMBOL_CROSS = 3, SYMBOL_SQUARE = 4;
+            SYMBOL_CROSS = 3, SYMBOL_SQUARE = 4, SYMBOL_UP = 5, SYMBOL_RIGHT = 6,
+            SYMBOL_DOWN = 7, SYMBOL_LEFT = 8;
 
     // what the game's default pad configuration makes of each (ControllerConfig.cpp's
     // InitDefaultControlConfigJoyPad): Cross fires, Square sprints/accelerates, Triangle
@@ -71,10 +73,8 @@ public class TouchControlsView extends View {
     // look left and right, Select changes the camera, Start pauses, L3 ducks/honks and R3
     // looks behind.
     private static final float STICK_DEAD = 0.30f;   // the game's own pad dead zone
-    private static final float LOOK_DEAD = 0.26f;
     private static final float MENU_ON = 0.34f;
     private static final float MENU_OFF = 0.22f;
-    private static final float LOOK_RATE = 1.0f;     // right stick at full travel, before the launcher's slider
 
     private static final int FORWARD = 0, BACK = 1, LEFT = 2, RIGHT = 3;
     private static final int[][] MENU_KEYS = {
@@ -128,6 +128,8 @@ public class TouchControlsView extends View {
     private final float scale;
     private final float opacity;
     private final float lookSensitivity;
+    private final boolean invertLookX;
+    private final boolean invertLookY;
 
     private final List<Control> controls = new ArrayList<Control>();
     private final Paint fill = new Paint(Paint.ANTI_ALIAS_FLAG);
@@ -145,16 +147,21 @@ public class TouchControlsView extends View {
     private int leftAxisX, leftAxisY;
     private final boolean[] directionHeld = new boolean[4];
 
-    // the right stick: a fixed PlayStation stick in the look half of the screen
+    // the camera: a drag anywhere in the look half of the screen. The ring appears
+    // under the thumb, and the distance dragged each frame becomes right-stick travel.
     private float lookHomeX, lookHomeY, lookRadius, lookKnobX, lookKnobY;
+    private float lookBaseX, lookBaseY, lookLastX, lookLastY, lookAccX, lookAccY;
     private int lookPointer = -1;
     private int rightAxisX, rightAxisY;
+    private boolean lookTicking;
 
     private int leftTrigger = TRIGGER_RELEASED, rightTrigger = TRIGGER_RELEASED;
 
     private boolean inVehicle;
     private boolean frontend;
     private boolean mapScreen;
+    // a conversation is waiting for a yes/no answer (the pad's D-pad right/left)
+    private boolean conversation;
 
     // a tap that may be the minimap's waypoint: where it landed and when
     private int tapPointer = -1;
@@ -164,11 +171,14 @@ public class TouchControlsView extends View {
     /** Drawn on the overlay so a screenshot tells this build from an older one. */
     private static final String BUILD_TAG = "PS PAD 1.0.4";
 
-    public TouchControlsView(Context context, float scale, float opacity, float lookSensitivity) {
+    public TouchControlsView(Context context, float scale, float opacity, float lookSensitivity,
+                             boolean invertLookX, boolean invertLookY) {
         super(context);
         this.scale = scale;
         this.opacity = opacity;
         this.lookSensitivity = lookSensitivity;
+        this.invertLookX = invertLookX;
+        this.invertLookY = invertLookY;
 
         setClickable(true);
         setFocusable(false);
@@ -200,6 +210,18 @@ public class TouchControlsView extends View {
         start.showInMenu = true;
         start.alwaysKey = true;
         start.menuLabel = "PAUSE";
+
+        // The D-pad is what the PC game uses for conversations (right = yes, left = no),
+        // group commands, and its front-end. It also gives the menus touch navigation.
+        Control dup = add("UP", PAD_DPAD_UP, -1, KeyEvent.KEYCODE_DPAD_UP, 0f, 0f, 0.050f,
+                SYMBOL_UP, false);
+        Control dright = add("RIGHT", PAD_DPAD_RIGHT, -1, KeyEvent.KEYCODE_DPAD_RIGHT, 0f, 0f, 0.050f,
+                SYMBOL_RIGHT, false);
+        Control ddown = add("DOWN", PAD_DPAD_DOWN, -1, KeyEvent.KEYCODE_DPAD_DOWN, 0f, 0f, 0.050f,
+                SYMBOL_DOWN, false);
+        Control dleft = add("LEFT", PAD_DPAD_LEFT, -1, KeyEvent.KEYCODE_DPAD_LEFT, 0f, 0f, 0.050f,
+                SYMBOL_LEFT, false);
+        dup.showInMenu = dright.showInMenu = ddown.showInMenu = dleft.showInMenu = true;
 
         // pressing a stick: L3 ducks on foot and sounds the horn in a vehicle, R3 looks behind
         add("L3", PAD_LEFT_STICK, -1, 0, 0.285f, 0.600f, 0.040f, SYMBOL_NONE, false);
@@ -246,12 +268,35 @@ public class TouchControlsView extends View {
             lookKnobY = lookHomeY;
         }
 
+        // the D-pad, low and a little right of the movement stick: the radar keeps the
+        // bottom-left corner, and it is easy to reach without covering the stick
+        float dpadCx = w * 0.360f;
+        float dpadCy = h * 0.830f;
+        float dpadOffset = unit * 0.075f;
+        for (Control c : controls) {
+            if (c.padButton >= PAD_DPAD_UP && c.padButton <= PAD_DPAD_LEFT) {
+                c.x = dpadCx;
+                c.y = dpadCy;
+                if (c.padButton == PAD_DPAD_UP)
+                    c.y -= dpadOffset;
+                else if (c.padButton == PAD_DPAD_RIGHT)
+                    c.x += dpadOffset;
+                else if (c.padButton == PAD_DPAD_DOWN)
+                    c.y += dpadOffset;
+                else
+                    c.x -= dpadOffset;
+                c.r = unit * 0.050f * scale;
+            }
+        }
+
         // the PlayStation diamond: Triangle top, Circle right, Cross bottom, Square left
         float faceCx = w * 0.850f;
         float faceCy = h * 0.700f;
         float faceOffset = unit * 0.124f;
 
         for (Control c : controls) {
+            if (c.padButton >= PAD_DPAD_UP && c.padButton <= PAD_DPAD_LEFT)
+                continue;
             if (c.symbol != SYMBOL_NONE) {
                 c.x = faceCx;
                 c.y = faceCy;
@@ -296,10 +341,10 @@ public class TouchControlsView extends View {
 
         // the left stick
         drawStick(canvas, stickX, stickY, stickRadius, knobX, knobY, 0.42f, a);
-        // the right stick: always shown in play, like the pad's, and its knob returns to the
-        // middle; the front-end does not use it, so it is hidden there
-        if (!frontend)
-            drawStick(canvas, lookHomeX, lookHomeY, lookRadius, lookKnobX, lookKnobY, 0.38f, a);
+        // the camera ring appears under the thumb while it is dragging; with no finger
+        // there is nothing to cover the view
+        if (!frontend && lookPointer != -1)
+            drawStick(canvas, lookBaseX, lookBaseY, lookRadius, lookKnobX, lookKnobY, 0.42f, a);
 
         // the buttons
         for (Control c : controls) {
@@ -319,7 +364,7 @@ public class TouchControlsView extends View {
             border.setColor(Color.argb(c.pressed ? a : (int) (a * 0.88f), ar, ag, ab));
             drawShape(canvas, c, border);
 
-            if (c.symbol != SYMBOL_NONE && !frontend) {
+            if (c.symbol != SYMBOL_NONE && (!frontend || isDpad(c))) {
                 drawSymbol(canvas, c, accent, a);
             } else {
                 String label = c.label(frontend);
@@ -327,6 +372,13 @@ public class TouchControlsView extends View {
                     label = "MARK";
                 drawLabel(canvas, c, label, a);
             }
+        }
+
+        // A conversation asks the pad for yes (right) or no (left). Say so on the D-pad,
+        // since that is the one moment its arrows are not movement.
+        if (conversation && !frontend) {
+            drawConversationLabel(canvas, PAD_DPAD_RIGHT, "YES", 0xFF9BE59B, a);
+            drawConversationLabel(canvas, PAD_DPAD_LEFT, "NO", 0xFFFF9B9B, a);
         }
 
         // a small build tag, so a screenshot shows which controls are running
@@ -360,15 +412,38 @@ public class TouchControlsView extends View {
         }
     }
 
+    private static boolean isDpad(Control c) {
+        return c.padButton >= PAD_DPAD_UP && c.padButton <= PAD_DPAD_LEFT;
+    }
+
+    private Control controlForButton(int padButton) {
+        for (Control c : controls) {
+            if (c.padButton == padButton)
+                return c;
+        }
+        return null;
+    }
+
+    private void drawConversationLabel(Canvas canvas, int padButton, String text, int color, int a) {
+        Control c = controlForButton(padButton);
+        if (c == null)
+            return;
+        labelPaint.setTextSize(Math.max(20f, c.r * 0.82f));
+        labelPaint.setColor(color);
+        labelPaint.setAlpha(a);
+        canvas.drawText(text, c.x, c.y + c.r * 2.05f, labelPaint);
+        labelPaint.setAlpha(255);
+    }
+
     /** Draws the PlayStation symbol: Triangle, Circle, Cross or Square. */
     private void drawSymbol(Canvas canvas, Control c, int color, int a) {
         symbolPaint.setStyle(Paint.Style.STROKE);
-        symbolPaint.setStrokeWidth(Math.max(2f, c.r * 0.105f));
+        symbolPaint.setStrokeWidth(Math.max(2f, c.r * (isDpad(c) ? 0.17f : 0.105f)));
         symbolPaint.setStrokeCap(Paint.Cap.ROUND);
         symbolPaint.setStrokeJoin(Paint.Join.ROUND);
         symbolPaint.setColor(Color.argb(a, Color.red(color), Color.green(color), Color.blue(color)));
 
-        float s = c.r * 0.50f;
+        float s = c.r * (isDpad(c) ? 0.60f : 0.50f);
         switch (c.symbol) {
             case SYMBOL_TRIANGLE:
                 symbolPath.reset();
@@ -390,6 +465,22 @@ public class TouchControlsView extends View {
             case SYMBOL_SQUARE:
                 canvas.drawRect(c.x - s * 0.70f, c.y - s * 0.70f, c.x + s * 0.70f, c.y + s * 0.70f,
                         symbolPaint);
+                break;
+            case SYMBOL_UP:
+                canvas.drawLine(c.x - s * 0.78f, c.y + s * 0.32f, c.x, c.y - s * 0.42f, symbolPaint);
+                canvas.drawLine(c.x, c.y - s * 0.42f, c.x + s * 0.78f, c.y + s * 0.32f, symbolPaint);
+                break;
+            case SYMBOL_RIGHT:
+                canvas.drawLine(c.x - s * 0.32f, c.y - s * 0.78f, c.x + s * 0.42f, c.y, symbolPaint);
+                canvas.drawLine(c.x + s * 0.42f, c.y, c.x - s * 0.32f, c.y + s * 0.78f, symbolPaint);
+                break;
+            case SYMBOL_DOWN:
+                canvas.drawLine(c.x - s * 0.78f, c.y - s * 0.32f, c.x, c.y + s * 0.42f, symbolPaint);
+                canvas.drawLine(c.x, c.y + s * 0.42f, c.x + s * 0.78f, c.y - s * 0.32f, symbolPaint);
+                break;
+            case SYMBOL_LEFT:
+                canvas.drawLine(c.x + s * 0.32f, c.y - s * 0.78f, c.x - s * 0.42f, c.y, symbolPaint);
+                canvas.drawLine(c.x - s * 0.42f, c.y, c.x + s * 0.32f, c.y + s * 0.78f, symbolPaint);
                 break;
             default:
                 break;
@@ -421,6 +512,11 @@ public class TouchControlsView extends View {
                 break;
         }
         switch (c.padButton) {
+            case PAD_DPAD_UP:
+            case PAD_DPAD_RIGHT:
+            case PAD_DPAD_DOWN:
+            case PAD_DPAD_LEFT:
+                return 0xFFD7DEE2;
             case PAD_LEFT_SHOULDER:
             case PAD_RIGHT_SHOULDER:
                 return 0xFFB8C0C6;
@@ -440,7 +536,7 @@ public class TouchControlsView extends View {
      * The pad changes with it, and a menu releases everything so a direction held when the
      * menu opened cannot move CJ behind it.
      */
-    public void setGameState(boolean vehicle, boolean menu, boolean map) {
+    public void setGameState(boolean vehicle, boolean menu, boolean map, boolean talk) {
         if (vehicle != inVehicle) {
             for (Control c : controls) {
                 if (c.pressed && !c.visible(vehicle, frontend)) {
@@ -458,6 +554,10 @@ public class TouchControlsView extends View {
         }
         if (map != mapScreen) {
             mapScreen = map;
+            invalidate();
+        }
+        if (talk != conversation) {
+            conversation = talk;
             invalidate();
         }
     }
@@ -548,12 +648,15 @@ public class TouchControlsView extends View {
             return;
         }
 
-        // everything else is the camera stick (but not behind a menu). It is fixed at its
-        // drawn home, like the pad's right stick; the thumb pushes it from there.
+        // everything else in the right part of the screen is the camera: drag anywhere,
+        // as on mobile San Andreas. The ring is drawn under the thumb while it is down.
         if (!frontend && lookPointer == -1) {
             lookPointer = id;
-            lookKnobX = lookHomeX;
-            lookKnobY = lookHomeY;
+            lookBaseX = Math.max(lookRadius, Math.min(x, getWidth() - lookRadius));
+            lookBaseY = Math.max(lookRadius, Math.min(y, getHeight() - lookRadius));
+            lookKnobX = x;
+            lookKnobY = y;
+            beginLook(x, y);
         }
     }
 
@@ -645,10 +748,15 @@ public class TouchControlsView extends View {
 
     private void releaseLook() {
         lookPointer = -1;
-        lookKnobX = lookHomeX;
-        lookKnobY = lookHomeY;
-        setAxis(AXIS_RIGHT_X, 0);
-        setAxis(AXIS_RIGHT_Y, 0);
+        lookKnobX = lookBaseX = lookHomeX;
+        lookKnobY = lookBaseY = lookHomeY;
+        // Let run() send a last flick's travel (it may have arrived between two frames)
+        // and then settle the axis back to the centre. Without that last zero the game
+        // would keep reading the axis the last frame set, and the camera would drift.
+        if (!lookTicking) {
+            lookTicking = true;
+            postOnAnimation(this);
+        }
     }
 
     private boolean press(Control c) {
@@ -723,27 +831,76 @@ public class TouchControlsView extends View {
     }
 
     private void updateLook(float x, float y) {
-        // the right stick is rate based: how far it is pushed is how fast the camera turns
-        float dx = (x - lookHomeX) / lookRadius;
-        float dy = (y - lookHomeY) / lookRadius;
-        float length = (float) Math.hypot(dx, dy);
-        float shownX = dx, shownY = dy;
+        // Drag-to-look: only the distance moved since the last event is the camera's
+        // travel. run() turns it into right-stick values once an animation frame, so a
+        // quick swipe turns further than a slow one and a resting thumb stops the camera.
+        float dx = x - lookLastX;
+        float dy = y - lookLastY;
+        lookLastX = x;
+        lookLastY = y;
+        if (invertLookX)
+            dx = -dx;
+        if (invertLookY)
+            dy = -dy;
+        lookAccX += dx;
+        lookAccY += dy;
+
+        // the ring's knob follows the thumb, capped at the ring's edge
+        float shownX = (x - lookBaseX) / lookRadius;
+        float shownY = (y - lookBaseY) / lookRadius;
+        float length = (float) Math.hypot(shownX, shownY);
         if (length > 1f) {
             shownX /= length;
             shownY /= length;
-            length = 1f;
         }
-        lookKnobX = lookHomeX + shownX * lookRadius * 0.62f;
-        lookKnobY = lookHomeY + shownY * lookRadius * 0.62f;
+        lookKnobX = lookBaseX + shownX * lookRadius * 0.70f;
+        lookKnobY = lookBaseY + shownY * lookRadius * 0.70f;
+    }
 
-        if (length < LOOK_DEAD) {
+    private void beginLook(float x, float y) {
+        lookLastX = x;
+        lookLastY = y;
+        lookAccX = lookAccY = 0f;
+        if (!lookTicking) {
+            lookTicking = true;
+            postOnAnimation(this);
+        }
+    }
+
+    /** One animation frame of the camera drag. */
+    @Override
+    public void run() {
+        if (lookPointer == -1) {
+            // The finger is up. Send whatever travel had not been sent yet (a quick
+            // flick), then settle the axis on the next frame.
+            if (lookAccX != 0f || lookAccY != 0f) {
+                setAxis(AXIS_RIGHT_X, clampAxis(lookAccX * 1100f * lookSensitivity));
+                setAxis(AXIS_RIGHT_Y, clampAxis(lookAccY * 1100f * lookSensitivity));
+                lookAccX = lookAccY = 0f;
+                postOnAnimation(this);
+                return;
+            }
+            lookTicking = false;
             setAxis(AXIS_RIGHT_X, 0);
             setAxis(AXIS_RIGHT_Y, 0);
             return;
         }
-        float rate = Math.min(1f, lookSensitivity * LOOK_RATE);
-        setAxis(AXIS_RIGHT_X, (int) (shownX * 32767f * rate));
-        setAxis(AXIS_RIGHT_Y, (int) (shownY * 32767f * rate));
+        // one pixel of drag is a few percent of the stick; 12 px in a frame is a
+        // comfortable turn at the launcher's default sensitivity
+        int vx = clampAxis(lookAccX * 1100f * lookSensitivity);
+        int vy = clampAxis(lookAccY * 1100f * lookSensitivity);
+        setAxis(AXIS_RIGHT_X, vx);
+        setAxis(AXIS_RIGHT_Y, vy);
+        lookAccX = lookAccY = 0f;
+        postOnAnimation(this);
+    }
+
+    private static int clampAxis(float value) {
+        if (value > 32767f)
+            return 32767;
+        if (value < -32767f)
+            return -32767;
+        return (int) value;
     }
 
     private void setAxis(int axis, int value) {

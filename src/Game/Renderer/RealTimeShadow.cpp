@@ -1030,6 +1030,12 @@ void CRealTimeShadowManager::Update()
         m_needReinit = false;
     }
 
+    // The shadow camera, resample and blur are the expensive part. Each shadow updates
+    // every other frame instead of every frame: its texture is still the last one, and
+    // the fade and the drawing below still run every frame. On phones this is about half
+    // the shadow cost, with no visible change for a walking player.
+    static uint32 shadowFrame;
+
     for (int32 i = 0; i < MAX_NUM_REALTIME_SHADOWS; i++)
     {
         if (m_pRealTimeShadows[i]->m_pPhysical)
@@ -1051,7 +1057,8 @@ void CRealTimeShadowManager::Update()
             }
             else
             {
-                m_pRealTimeShadows[i]->Update();
+                if (((shadowFrame + i) & 1) == 0)
+                    m_pRealTimeShadows[i]->Update();
                 CShadows::StoreRealTimeShadow(m_pRealTimeShadows[i]->m_pPhysical,
                                               CTimeCycle::m_fShadowDisplacementX[CTimeCycle::m_CurrentStoredValue],
                                               CTimeCycle::m_fShadowDisplacementY[CTimeCycle::m_CurrentStoredValue],
@@ -1067,6 +1074,7 @@ void CRealTimeShadowManager::Update()
     {
         m_pRealTimeShadows[i]->m_usedThisFrame = false;
     }
+    shadowFrame++;
 }
 
 void CRealTimeShadowManager::ReInit()

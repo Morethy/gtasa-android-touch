@@ -9,7 +9,6 @@
 // states, their pause on focus) on movie/dshow_ffmpeg.cpp's DirectShow (FFmpeg). DirectInput's mouse and pads are
 // osw.cpp's own code, on platform/dinput_port.cpp's DirectInput (the window layer's mouse and pads).
 #include "platform.h"
-#include "modloader.h"
 #include "asi_loader.h"
 
 #include <windows.h>
@@ -56,6 +55,7 @@
 #include "Core/Game.h"
 #include "Core/Timer.h"
 #include "Control/cheat.h"
+#include "Control/conversations.h"
 #include "Control/replay.h"
 #include "Audio/AudioEngine.h"
 #include "Audio/PC/GameAudioEvents.h"
@@ -1440,6 +1440,9 @@ void diPadInit()
 // What WinMain does after diPadInit, for the joypad's bindings: gta_sa.set's, as ControlsManager.LoadSettings reads
 // them. Only the JOY_STICK column is taken from the file (the keys and the mouse stay as they are now); a file with
 // no joypad binding at all (saved while no pad was plugged in) leaves InitDefaultControlConfigJoyPad's defaults.
+#if defined(__ANDROID__)
+static void EnsureTouchDPadBindings();
+#endif
 static void ReloadSavedPadBindings()
 {
     static CControllerConfig now[NUM_OF_CONTROLLER_ACTIONS][MAX_WAYS_OF_CONTROL];
@@ -1471,7 +1474,27 @@ static void ReloadSavedPadBindings()
     }
     fprintf(stderr, "pads: %s\n",
             saved && loaded ? "the joypad bindings saved in gta_sa.set" : "the default joypad bindings");
+#if defined(__ANDROID__)
+    EnsureTouchDPadBindings();
+#endif
 }
+
+#if defined(__ANDROID__)
+// The phone's overlay has a D-pad and no keyboard, so its right and left arrows are
+// the only way to answer a conversation (a girlfriend's invitation, a story prompt):
+// the game's CONVERSATION_YES/NO actions. A gta_sa.set copied from a PC may bind the
+// pad differently or not at all, or restore the mouse's bindings, so the D-pad's own
+// bindings are put back after every settings load and pad re-enumeration.
+static void EnsureTouchDPadBindings()
+{
+    ControlsManager.SetControllerKeyAssociatedWithAction(CONVERSATION_YES, JOYBUTTON_FOURTEEN, JOY_STICK);
+    ControlsManager.SetControllerKeyAssociatedWithAction(CONVERSATION_NO, JOYBUTTON_SIXTEEN, JOY_STICK);
+    ControlsManager.SetControllerKeyAssociatedWithAction(GROUP_CONTROL_FWD, JOYBUTTON_THIRTEEN, JOY_STICK);
+    ControlsManager.SetControllerKeyAssociatedWithAction(GROUP_CONTROL_BWD, JOYBUTTON_FIFTHTEEN, JOY_STICK);
+    ControlsManager.SetControllerKeyAssociatedWithAction(VEHICLE_RADIO_STATION_UP, JOYBUTTON_THIRTEEN, JOY_STICK);
+    ControlsManager.SetControllerKeyAssociatedWithAction(VEHICLE_RADIO_STATION_DOWN, JOYBUTTON_FIFTHTEEN, JOY_STICK);
+}
+#endif
 
 // SDL saw a pad plugged in or unplugged: PC's pads are found again as WinMain finds them (diPadInit, which gives a
 // new pad 0 InitDefaultControlConfigJoyPad's defaults), then the saved bindings are put back over the defaults
@@ -1619,6 +1642,27 @@ static bool PortIsMapScreen(void)
 {
     unsigned long long noted = __atomic_load_n(&s_mapScreenTime, __ATOMIC_RELAXED);
     return noted != 0 && PortNanoseconds() - noted < 250000000ULL;
+}
+
+// Whether the game is waiting for the player's yes/no answer to a conversation.
+// The PC pad answers it with D-pad right (yes) and left (no); the touch overlay
+// shows those two arrows as YES/NO while this is true.
+static bool PortConversationPrompt()
+{
+    for (int i = 0; i < NUM_CONVERSATIONS; i++) {
+        CConversationForPed &conversation = CConversations::m_aConversations[i];
+        if (!conversation.m_pPed || !conversation.m_bEnabled)
+            continue;
+        if (conversation.m_Status != CConversationForPed::STATUS_PED_SPEAKING &&
+            conversation.m_Status != CConversationForPed::STATUS_WAITINGFORINPUT)
+            continue;
+        if (conversation.m_CurrentNode < 0 || conversation.m_CurrentNode >= NUM_CONVERSATION_NODES)
+            continue;
+        const CConversationNode &node = CConversations::m_aNodes[conversation.m_CurrentNode];
+        if (node.m_NodeYes >= 0 || node.m_NodeNo >= 0)
+            return true;
+    }
+    return false;
 }
 
 // The minimap's tap, as mobile San Andreas has: a touch on the radar sets the
@@ -1903,10 +1947,11 @@ int main(int argc, char **argv)
     if (!PortSelectDataDirectory(&argc, argv))
         return 1;
 
-    // the player's modloader folder, before the game opens anything: its data files replace the
-    // game's from here on, and its loose models are packed into an image CStreaming reads first
+    // 1.0.4's Android build is unmodded: the modloader is not initialised, so nothing
+    // in GTA-SA/modloader/ can replace a game file. The desktop builds keep it.
+#if !defined(__ANDROID__)
     PortModLoaderInitialise();
-
+#endif
     // the player's arm64 plugins, from the folders and global.ini rules of
     // Ultimate ASI Loader (platform/asi_loader.cpp): after the modloader, before
     // the game opens anything
@@ -1963,6 +2008,14 @@ int main(int argc, char **argv)
         DInput_InitMouseDevice(false);
         diPadInit();
     }
+#if defined(__ANDROID__)
+    // On Android the on-screen pad is a real game controller, so the game runs in its
+    // console (joypad) mode from the first frame. Activities and missions that ask
+    // IS_PC_USING_JOYPAD then take their controller path instead of waiting for a mouse
+    // or keyboard that a phone does not have.
+    FrontEndMenuManager.m_ControlMethod = CONTROL_METHOD_JOYPAD;
+    CCamera::m_bUseMouse3rdPerson = false;
+#endif
     ControlsManager.InitDefaultControlConfigMouse(MousePointerStateHelper.GetMouseSetUp(),
                                                   FrontEndMenuManager.m_ControlMethod == 0);
 
@@ -1992,6 +2045,14 @@ int main(int argc, char **argv)
         CFileMgr::CloseFile(file);
     }
     CFileMgr::SetDir("");
+#if defined(__ANDROID__)
+    // gta_sa.set may remember the mouse from a file copied off a PC: the phone's pad
+    // is still the controller the game has to see.
+    FrontEndMenuManager.m_ControlMethod = CONTROL_METHOD_JOYPAD;
+    CCamera::m_bUseMouse3rdPerson = false;
+    // and its D-pad still answers conversations: right = yes, left = no
+    EnsureTouchDPadBindings();
+#endif
     // the selection window's resolution, now that the controls in memory are the file's (see dialogModeToSave)
     if (dialogModeToSave) {
         dialogModeToSave = false;
@@ -2027,6 +2088,12 @@ int main(int argc, char **argv)
             // The on-screen pad follows the game: on foot, in a vehicle, or in a menu. Only changes cross into Java;
             // SDL_AndroidSendMessage posts them to GameActivity.onUnhandledMessage.
             {
+                // Keep the phone in console mode even if a copied gta_sa.set or the game's
+                // own menu says mouse: the overlay only speaks the pad's language.
+                if (FrontEndMenuManager.m_ControlMethod != CONTROL_METHOD_JOYPAD) {
+                    FrontEndMenuManager.m_ControlMethod = CONTROL_METHOD_JOYPAD;
+                    CCamera::m_bUseMouse3rdPerson = false;
+                }
                 static int padState = -1;
                 int now = 0;
                 if (gGameState == GS_PLAYING_GAME && FindPlayerVehicle(0))
@@ -2036,6 +2103,9 @@ int main(int argc, char **argv)
                 // the map screen: Circle marks the waypoint there, as on the pad
                 if (gGameState == GS_FRONTEND && PortIsMapScreen())
                     now |= 4;
+                // a conversation is waiting for D-pad right (yes) or left (no)
+                if (gGameState == GS_PLAYING_GAME && PortConversationPrompt())
+                    now |= 8;
                 if (now != padState) {
                     padState = now;
                     SDL_AndroidSendMessage(0x8001, now);

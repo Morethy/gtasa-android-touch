@@ -14,6 +14,8 @@ final class LauncherSettings {
     static final String KEY_CONTROL_SCALE = "control_scale";
     static final String KEY_CONTROL_OPACITY = "control_opacity";
     static final String KEY_LOOK_SENSITIVITY = "look_sensitivity";
+    static final String KEY_LOOK_INVERT_X = "look_invert_x";
+    static final String KEY_LOOK_INVERT_Y = "look_invert_y";
 
     static final String DEFAULT_DIR = "/storage/emulated/0/GTA-SA";
     static final String RENDERER = "gles2";

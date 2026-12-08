@@ -1,12 +1,14 @@
-# GTA SA Port 1.0.4 — FPS, resume fix, every mission, minimap waypoint
+# GTA SA Port 1.0.4 — drag camera, conversations, resume fix, every mission
 
-1.0.4 is the release for five things asked for after 1.0.3: a frame-rate
-counter, no black screen when the phone locks or another app is opened, retry
-and skip back on **every** mission (the first bike ride included), a waypoint
-you can place by tapping the minimap, and touch buttons drawn the way the
-mobile port draws them. It also takes Ultimate ASI Loader's plugin layout for
-arm64 plugins, and a physical controller's Start now sends the keyboard's
-Escape, like the touch Start's pause.
+1.0.4 is the release for what was asked for after 1.0.3: drag-to-look camera
+control, an on-screen D-pad that answers the girlfriends' (and the story's)
+yes/no conversations, no black screen when the phone locks or another app is
+opened, retry and skip back on **every** mission (the first bike ride
+included), a waypoint you can place by tapping the minimap, cheaper shadows,
+a Rockstar-style launcher, and a frame-rate counter. The modloader is gone so
+the game runs on its own data. It also takes Ultimate ASI Loader's plugin
+layout for arm64 plugins, and a physical controller's Start now sends the
+keyboard's Escape, like the touch Start's pause.
 
 The APK still contains **no game assets**. You supply your own PC GTA San
 Andreas 1.0 folder.
@@ -14,6 +16,41 @@ Andreas 1.0 folder.
 ---
 
 ## What changed
+
+### Drag-to-look camera
+
+The right half of the screen is a camera pad now. Put a thumb anywhere there
+and drag: the ring appears under the thumb, and the distance moved since the
+last animation frame becomes right-stick travel, so a quick swipe turns
+further than a slow one and a thumb at rest stops the camera. The old fixed
+right stick is gone, so nothing covers the view when nobody is looking. The
+launcher gains **Camera sensitivity** and separate **Invert camera
+left/right** and **Invert camera up/down** switches, saved with the other
+settings and applied when the game starts.
+
+### D-pad, conversations and touch menus
+
+The overlay draws a D-pad above the movement thumb. In play it feeds the
+game's controller buttons 12-15 (DirectInput's D-pad up, right, down, left),
+which are the actions the PC game binds to its default joypad: **right =
+yes**, **left = no** for `CONVERSATION_YES`/`CONVERSATION_NO`, plus the group
+and radio commands on up/down. While a conversation is waiting for an answer,
+the right and left arrows are labelled **YES** and **NO**, so a girlfriend's
+invitation can be answered without a keyboard. The game reports that state in
+the same message that tells the overlay whether the player is driving or in a
+menu.
+
+In the front-end the D-pad sends arrow keys, so the PC menus can be walked and
+confirmed by touch (Cross is Enter, Circle is Escape, Start is Escape/Pause).
+
+### Console mode, always
+
+The game's settings can be a `gta_sa.set` copied from a PC, where the control
+method may be mouse and keyboard. The Android build forces
+`FrontEndMenuManager.m_ControlMethod = CONTROL_METHOD_JOYPAD` and
+`CCamera::m_bUseMouse3rdPerson = false` after the file is loaded and keeps
+them there every frame, so scripts that test `IS_PC_USING_JOYPAD` take their
+controller paths instead of waiting for a mouse the phone does not have.
 
 ### FPS counter
 
@@ -35,11 +72,16 @@ Now `GameActivity.onPause` calls `nativeSetPaused(true)` before
 `super.onPause()`, and `onResume` calls it with `false`. The pause wakes the
 render queue, makes the render thread release the GL context and acknowledge,
 and the queue then parks. On resume the render thread retries making the
-context current for up to 10 s, forces an unmake then a make (SDL's own restore
-runs on the game thread, where the context is not current, and can steal it),
-checks the binding, and skips one frame so the first frame after the switch is
-not drawn into a stale surface. If the context cannot be rebound in that time,
-the game keeps trying on the next frames instead of freezing.
+context current for up to 30 s, forces an unmake then a make, and — the part
+that was still missing — waits for the window to have a **real EGL surface**
+again before it accepts the binding. A surfaceless GLES context can be made
+current, which made the old check pass while every frame went nowhere. The
+build also sets `SDL_HINT_VIDEO_EXTERNAL_CONTEXT`, because SDL's Android pause
+path backed up the context current on the game's main thread, where the
+context is not current (the render queue's thread owns it), saving NULL and
+unable to restore it. SDL no longer waits for that backup when the context is
+external. One frame after the resume is skipped so a stale surface is never
+presented.
 
 ### Retry and skip on every mission
 
@@ -70,12 +112,31 @@ out before a waypoint could be placed. It now sends the pad's Circle, and the
 button reads **MARK**; the game's own map-screen code places the waypoint.
 Start still backs out of the map.
 
-### Mobile-style buttons
+### Cheaper real-time shadows
 
-The face diamond is bigger, and the buttons are dark translucent discs with a
-white rim and a white symbol, as the original mobile port draws them, instead
-of the coloured PlayStation symbols. Shoulders, Start and Select stay a little
-dimmer. Layout, size and opacity settings in the launcher are unchanged.
+The game's **Shadows** setting dropped frames when several real-time shadows
+were on screen: each one renders a 128 x 128 camera, resamples it into a
+64 x 64 raster and runs four blur passes of two full-screen quads. On phones
+the resample raster is now 32 x 32, two blur passes are enough at that size,
+and each shadow's camera updates on alternate frames (its last texture is
+still drawn, and the fade and drawing still run every frame). The shadow
+camera stays 128 x 128, so the silhouette keeps its edge. The setting now
+costs about a quarter of what it did.
+
+### Rockstar-style launcher
+
+The launcher is a black-and-gold title card — a small **GTA**, a large **SAN
+ANDREAS**, the port line and a gold rule — with the settings in dark cards and
+a gold **PLAY** bar. The in-game FPS label uses the same gold-on-dark style.
+Every setting is unchanged; the two camera invert switches are new.
+
+### No modloader
+
+This build does not initialise the modloader. `GTA-SA/modloader/` may still
+exist from an older install, but its files are ignored: models, textures,
+data lines and replacement archives all come from the game's own folder, so a
+mission or a conversation is tested against the game's own data. The desktop
+builds keep the modloader. Native arm64 plugins still load (below).
 
 ### Native plugins, the Ultimate ASI Loader way
 
@@ -86,7 +147,7 @@ loading layout, for arm64 plugins:
 
 - a plugin is a shared library (`.so`, or an `.asi` that is really an ELF
   library) with an `InitializeASI` export, called once after the game folder
-  and modloader are known and before the game opens anything;
+  is known and before the game opens anything;
 - plugins are found in the game folder, `scripts/`, `plugins/` and `update/`,
   and their direct sub folders, in name order;
 - `global.ini`'s `[GlobalSets]` options are honoured: `LoadPlugins`,
@@ -111,14 +172,25 @@ over it).
 
 ## What to test
 
+- **Camera**: drag on the right half of the screen; the view turns with the
+  thumb, and stops when the thumb stops. Try the invert switches and the
+  sensitivity slider.
+- **Girlfriend / yes-no**: meet a girlfriend or trigger a conversation; the
+  D-pad's right arrow is YES and left is NO, and both are labelled while the
+  game waits for an answer.
+- **Touch menus**: in the pause menu and the other front-end screens, the
+  D-pad arrows move the selection; Cross confirms and Circle backs out.
 - **FPS**: a number top-left during play; the launcher switch hides it.
 - **Resume**: lock the phone, wait, unlock; switch to another app and back.
   The game should draw again without a black screen.
+- **Shadows**: set the game's Shadows to full and walk through a busy street;
+  it should no longer stutter.
 - **Retry/skip**: fail any mission, including the first bike ride; the dialog
   should appear. Fail the same mission three times; **Skip mission** appears.
 - **Waypoint**: tap the minimap; a waypoint appears. Tap again; it clears.
   Open the map, move the cursor, press **MARK**; a waypoint appears.
-- **Buttons**: the new white-on-dark face diamond.
+- **Buttons**: the white-on-dark face diamond, with the D-pad beside it.
+- **Launcher**: the gold-on-black title screen.
 
 `GTA-SA/port.log` records the mission decisions, the radar taps and the
 plugins found; the launcher's **Copy log** copies its end.

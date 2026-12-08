@@ -15,6 +15,9 @@
 #include "platform.h"
 
 #include <SDL.h>
+#if defined(__ANDROID__)
+#include <SDL_syswm.h>
+#endif
 #if defined(GTASA_PORT_VULKAN)
 #include <SDL_vulkan.h>
 #endif
@@ -329,11 +332,20 @@ extern "C" void PortVirtualPadAxis(int axis, int value)
 extern "C" void PortVirtualPadButton(int button, int down)
 {
     if (touchPad && button >= 0 && button < SDL_CONTROLLER_BUTTON_MAX) {
+        // The game reads DirectInput button numbers: JOYBUTTON_ONE is rgbButtons[0], and
+        // JOYBUTTON_THIRTEEN to SIXTEEN (rgbButtons 12-15) are the D-pad's up, right, down
+        // and left. SDL's controller constants number the D-pad one lower (11-14), so the
+        // overlay's right (yes) and left (no) would land on the wrong buttons (13 is yes,
+        // 15 is no). Move only the D-pad: the face buttons keep the mapping this build
+        // has always had.
+        int diButton = button;
+        if (button >= SDL_CONTROLLER_BUTTON_DPAD_UP && button <= SDL_CONTROLLER_BUTTON_DPAD_LEFT)
+            diButton = button + 1;
         if (!touchPadButtonLogged && down) {
             touchPadButtonLogged = true;
-            fprintf(stderr, "touch pad: first button press (button %d)\n", button);
+            fprintf(stderr, "touch pad: first button press (button %d)\n", diButton);
         }
-        SDL_JoystickSetVirtualButton(touchPad, button, down ? 1 : 0);
+        SDL_JoystickSetVirtualButton(touchPad, diButton, down ? 1 : 0);
     }
 }
 
@@ -486,6 +498,12 @@ bool IsPad(SDL_JoystickID id)
 bool PortWindowInitialise()
 {
 #if defined(__ANDROID__)
+    // The render queue's thread owns the GL context, not the game's main thread. SDL's
+    // Android pause path backs up whatever context is current on the thread that pumps
+    // events (the main one) and would save NULL here, so it could not restore it on
+    // resume: the game came back to a black window. With an external context SDL leaves
+    // the context to this port, and the queue thread rebinds it to the new surface.
+    SDL_SetHint(SDL_HINT_VIDEO_EXTERNAL_CONTEXT, "1");
     // A phone's accelerometer is not a game controller: SDL otherwise lists it as a
     // joystick named "Android Accelerometer", whose X and Y axes the game's pad code
     // could read as a stick, moving the player with nobody touching the screen.
@@ -1380,6 +1398,22 @@ bool PortWindowGLContextCurrent(void)
 {
     return context && SDL_GL_GetCurrentContext() == context;
 }
+
+#if defined(__ANDROID__)
+// Whether the window has an EGL surface again. A surfaceless context can be made current
+// (GL_OES_surfaceless_context), so "the context is current" alone does not mean the game
+// can draw: after a resume the surface is recreated asynchronously by SDL.
+bool PortWindowGLSurfaceReady(void)
+{
+    if (!window)
+        return false;
+    SDL_SysWMinfo info;
+    SDL_VERSION(&info.version);
+    if (!SDL_GetWindowWMInfo(window, &info))
+        return false;
+    return info.subsystem == SDL_SYSWM_ANDROID && info.info.android.surface != NULL;
+}
+#endif
 
 void PortWindowGLMakeCurrent(bool current)
 {

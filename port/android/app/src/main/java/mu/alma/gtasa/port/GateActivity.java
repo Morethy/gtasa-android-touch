@@ -68,6 +68,7 @@ public class GateActivity extends Activity {
     private Switch fpsSwitch;
     private Switch controlsSwitch;
     private Switch soundSwitch;
+    private Switch invertXSwitch, invertYSwitch;
     private SliderRow scaleRow, opacityRow, lookRow;
 
     private final List<int[]> resolutions = new ArrayList<int[]>();
@@ -118,33 +119,60 @@ public class GateActivity extends Activity {
 
     private View buildUi() {
         ScrollView scroll = new ScrollView(this);
-        scroll.setBackgroundColor(0xFF0E1012);
+        GradientDrawable background = new GradientDrawable(
+                GradientDrawable.Orientation.TL_BR,
+                new int[]{0xFF07090A, 0xFF101716, 0xFF07090A});
+        scroll.setBackground(background);
         scroll.setFillViewport(true);
 
         LinearLayout root = new LinearLayout(this);
         root.setOrientation(LinearLayout.VERTICAL);
-        root.setPadding(dp(28), dp(20), dp(28), dp(28));
+        root.setPadding(dp(30), dp(22), dp(30), dp(30));
         scroll.addView(root, new ScrollView.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
 
-        TextView title = text("GTA SA Port", 27, 0xFFF3F5F6, true);
+        TextView eyebrow = text("GTA", 13, 0xFFF0C15A, true);
+        eyebrow.setLetterSpacing(0.34f);
+        root.addView(eyebrow);
+
+        TextView title = text("SAN ANDREAS", 34, 0xFFF7F8F8, true);
+        title.setLetterSpacing(0.045f);
+        title.setPadding(0, dp(-4), 0, 0);
         root.addView(title);
 
-        TextView buildLabel = text("Build " + installedVersion(), 13, 0xFF9CCC65, true);
-        buildLabel.setPadding(0, dp(2), 0, 0);
+        TextView tagline = text("ANDROID PORT  \u00b7  PC ENGINE", 11, 0xFFF0C15A, true);
+        tagline.setLetterSpacing(0.26f);
+        tagline.setPadding(0, dp(5), 0, dp(2));
+        root.addView(tagline);
+
+        TextView buildLabel = text("Build " + installedVersion() + "  \u00b7  private test",
+                12, 0xFF8B969B, false);
+        buildLabel.setPadding(0, dp(6), 0, 0);
         root.addView(buildLabel);
 
+        View rule = new View(this);
+        GradientDrawable ruleBackground = new GradientDrawable(
+                GradientDrawable.Orientation.LEFT_RIGHT,
+                new int[]{0xFFF0C15A, 0x00F0C15A});
+        rule.setBackground(ruleBackground);
+        LinearLayout.LayoutParams ruleParams = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, dp(2));
+        ruleParams.topMargin = dp(12);
+        ruleParams.bottomMargin = dp(12);
+        root.addView(rule, ruleParams);
+
         TextView subtitle = text(
-                "The PC San Andreas engine on Android. The APK ships no game files: "
-                        + "it runs your own copy of GTA San Andreas v1.0.", 13, 0xFF9AA4AA, false);
-        subtitle.setPadding(0, dp(4), 0, dp(14));
+                "Your own copy of GTA San Andreas v1.0, running natively. "
+                        + "The APK ships no game files.", 13, 0xFFA7B0B4, false);
+        subtitle.setPadding(0, 0, 0, dp(16));
         root.addView(subtitle);
 
         status = text("", 14, 0xFFF3F5F6, false);
-        status.setPadding(dp(14), dp(12), dp(14), dp(12));
+        status.setPadding(dp(16), dp(13), dp(16), dp(13));
         GradientDrawable statusBackground = new GradientDrawable();
-        statusBackground.setColor(0xFF191D21);
-        statusBackground.setCornerRadius(dp(10));
+        statusBackground.setColor(0xFF131A1B);
+        statusBackground.setCornerRadius(dp(8));
+        statusBackground.setStroke(dp(1), 0x33F0C15A);
         status.setBackground(statusBackground);
         root.addView(status, new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
@@ -291,21 +319,33 @@ public class GateActivity extends Activity {
                 prefs.getInt(LauncherSettings.KEY_CONTROL_SCALE, 100));
         opacityRow = addSlider(root, "Opacity", 20, 100,
                 prefs.getInt(LauncherSettings.KEY_CONTROL_OPACITY, 55));
-        lookRow = addSlider(root, "Look sensitivity", 30, 250,
+        lookRow = addSlider(root, "Camera sensitivity", 30, 250,
                 prefs.getInt(LauncherSettings.KEY_LOOK_SENSITIVITY, 100));
+
+        invertXSwitch = new Switch(this);
+        invertXSwitch.setChecked(prefs.getBoolean(LauncherSettings.KEY_LOOK_INVERT_X, false));
+        addRow(root, "Invert camera left/right", invertXSwitch, false);
+
+        invertYSwitch = new Switch(this);
+        invertYSwitch.setChecked(prefs.getBoolean(LauncherSettings.KEY_LOOK_INVERT_Y, false));
+        addRow(root, "Invert camera up/down", invertYSwitch, false);
 
         // play
         Button play = new Button(this);
         play.setText("PLAY");
         play.setTextSize(20);
-        play.setTextColor(Color.WHITE);
-        GradientDrawable playBackground = new GradientDrawable();
-        playBackground.setColor(0xFF3F9B4A);
-        playBackground.setCornerRadius(dp(12));
+        play.setTypeface(play.getTypeface(), android.graphics.Typeface.BOLD);
+        play.setLetterSpacing(0.18f);
+        play.setTextColor(0xFF0B0D0E);
+        GradientDrawable playBackground = new GradientDrawable(
+                GradientDrawable.Orientation.LEFT_RIGHT,
+                new int[]{0xFFF7D887, 0xFFE0A93C});
+        playBackground.setCornerRadius(dp(6));
+        playBackground.setStroke(dp(1), 0x66FFFFFF);
         play.setBackground(playBackground);
         LinearLayout.LayoutParams playParams = new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, dp(60));
-        playParams.topMargin = dp(22);
+                ViewGroup.LayoutParams.MATCH_PARENT, dp(64));
+        playParams.topMargin = dp(24);
         play.setOnClickListener(new View.OnClickListener() {
             @Override
             public void onClick(View v) {
@@ -315,12 +355,14 @@ public class GateActivity extends Activity {
         root.addView(play, playParams);
 
         TextView footer = text(
-                "Controls: left stick moves, the right stick turns the camera, Cross fires or "
-                        + "accelerates, Square sprints or brakes, Triangle jumps or pulls the "
-                        + "handbrake, Circle enters or exits a vehicle. L1/L2 and R1/R2 are the "
-                        + "shoulders, Start pauses and Select changes the camera. A paired "
-                        + "controller works too.",
-                12, 0xFF737D83, false);
+                "CONTROLS\n"
+                        + "Left thumb moves. Drag anywhere on the right half to turn the camera. "
+                        + "Cross fires or accelerates, Square sprints or brakes, Triangle jumps or "
+                        + "pulls the handbrake, Circle enters or exits. L1/L2 and R1/R2 are the "
+                        + "shoulders, Start pauses, Select changes the camera. The D-pad answers "
+                        + "conversations (right = yes, left = no) and navigates menus by touch. "
+                        + "A paired controller works too.",
+                12, 0xFF7F8A8F, false);
         footer.setPadding(0, dp(14), 0, 0);
         root.addView(footer);
 
@@ -396,16 +438,26 @@ public class GateActivity extends Activity {
     }
 
     private void addSection(LinearLayout root, String title) {
-        TextView section = text(title, 13, 0xFF8BC34A, true);
-        section.setPadding(0, dp(22), 0, dp(4));
+        TextView section = text(title, 12, 0xFFF0C15A, true);
+        section.setLetterSpacing(0.22f);
+        section.setPadding(0, dp(24), 0, dp(7));
         root.addView(section);
+    }
+
+    private GradientDrawable card() {
+        GradientDrawable background = new GradientDrawable();
+        background.setColor(0xFF141A1B);
+        background.setCornerRadius(dp(7));
+        background.setStroke(dp(1), 0x1FFFFFFF);
+        return background;
     }
 
     private void addRow(LinearLayout root, String label, View control, boolean wide) {
         LinearLayout row = new LinearLayout(this);
         row.setOrientation(LinearLayout.HORIZONTAL);
         row.setGravity(Gravity.CENTER_VERTICAL);
-        row.setPadding(0, dp(6), 0, dp(6));
+        row.setPadding(dp(12), dp(8), dp(12), dp(8));
+        row.setBackground(card());
         TextView name = text(label, 15, 0xFFE8ECEE, false);
         row.addView(name, new LinearLayout.LayoutParams(0,
                 ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
@@ -416,7 +468,9 @@ public class GateActivity extends Activity {
             row.addView(control, new LinearLayout.LayoutParams(
                     ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT));
         }
-        root.addView(row, matchWrap());
+        LinearLayout.LayoutParams params = matchWrap();
+        params.bottomMargin = dp(4);
+        root.addView(row, params);
     }
 
     private SliderRow addSlider(LinearLayout root, String label, final int min, final int max, int initial) {
@@ -426,9 +480,10 @@ public class GateActivity extends Activity {
 
         LinearLayout header = new LinearLayout(this);
         header.setOrientation(LinearLayout.HORIZONTAL);
-        header.setPadding(0, dp(6), 0, 0);
+        header.setGravity(Gravity.CENTER_VERTICAL);
+        header.setPadding(dp(12), dp(8), dp(12), dp(2));
         TextView name = text(label, 15, 0xFFE8ECEE, false);
-        row.value = text("", 15, 0xFF9CCC65, true);
+        row.value = text("", 15, 0xFFF0C15A, true);
         row.value.setGravity(Gravity.RIGHT);
         header.addView(name, new LinearLayout.LayoutParams(0,
                 ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
@@ -503,36 +558,13 @@ public class GateActivity extends Activity {
         File dir = currentDir();
         boolean files = gameFilesPresent(dir);
         boolean access = hasStorageAccess();
-        int mods = files ? countModFiles(new File(dir, "modloader"), 0) : 0;
         StringBuilder out = new StringBuilder();
         out.append(files ? "Game files found \u2713" : "Game files not found");
         out.append('\n').append(dir.getAbsolutePath());
         out.append('\n').append(access ? "Storage access: granted" : "Storage access: needed");
-        out.append('\n').append(mods > 0
-                ? "Mods: " + mods + " file" + (mods == 1 ? "" : "s") + " in modloader/"
-                : "Mods: none (put PC mods in modloader/)");
-        out.append('\n').append("Build: ").append(installedVersion());
+        out.append('\n').append("Unmodded build \u00b7 modloader removed");
         status.setText(out.toString());
         status.setTextColor(files && access ? 0xFF9BE59B : 0xFFFFC777);
-    }
-
-    /** The files in the player's modloader folder, a bound so a huge folder can't stall the launcher. */
-    private static int countModFiles(File folder, int depth) {
-        if (depth > 8)
-            return 0;
-        File[] entries = folder.listFiles();
-        if (entries == null)
-            return 0;
-        int count = 0;
-        for (File entry : entries) {
-            if (count > 5000)
-                break;
-            if (entry.isDirectory())
-                count += countModFiles(entry, depth + 1);
-            else
-                count++;
-        }
-        return count;
     }
 
     private void startGame() {
@@ -566,6 +598,8 @@ public class GateActivity extends Activity {
                 .putInt(LauncherSettings.KEY_CONTROL_SCALE, scaleRow.get())
                 .putInt(LauncherSettings.KEY_CONTROL_OPACITY, opacityRow.get())
                 .putInt(LauncherSettings.KEY_LOOK_SENSITIVITY, lookRow.get())
+                .putBoolean(LauncherSettings.KEY_LOOK_INVERT_X, invertXSwitch.isChecked())
+                .putBoolean(LauncherSettings.KEY_LOOK_INVERT_Y, invertYSwitch.isChecked())
                 .apply();
     }
 

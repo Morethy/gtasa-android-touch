@@ -83,10 +83,13 @@ public:
 // CRealTimeShadowManager's shadows. Real name unknown: Android has the literal
 #define MAX_NUM_REALTIME_SHADOWS 16  // real name unknown
 // CShadowCamera::Create's sizes, as powers of two: a shadow's camera (128 x 128) and the resample and image-processing
-// cameras (64 x 64); and each shadow's blur passes. Real names unknown: Android has the literals
+// cameras (64 x 64); and each shadow's blur passes. Real names unknown: Android has the literals.
+// The port halves the blur passes and the resample camera's pixels: each pass is a pair of full-screen quads into a
+// 64 x 64 raster for up to 16 shadows a frame, which was the shadow setting's frame drops on phones. The shadow
+// camera stays 128 x 128, so the silhouette keeps its edges.
 #define REALTIME_SHADOW_CAMERA_RES 7  // real name unknown
-#define REALTIME_SHADOW_RESAMPLE_RES 6  // real name unknown
-#define REALTIME_SHADOW_BLUR_PASSES 4  // real name unknown
+#define REALTIME_SHADOW_RESAMPLE_RES 5  // real name unknown
+#define REALTIME_SHADOW_BLUR_PASSES 2  // real name unknown
 // CRealTimeShadowManager::Update: a shadow fades in and out by this much a frame, up to the most. Real names unknown
 #define REALTIME_SHADOW_FADE_STEP 3  // real name unknown
 #define REALTIME_SHADOW_FADE_MAX 100  // real name unknown
