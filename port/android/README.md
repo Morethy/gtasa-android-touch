@@ -55,9 +55,12 @@ including what does *not* work.
    automatically**); you do not have to create a folder called `GTA-SA`.
 3. Open **GTA SA Port**, grant **All files access** when asked, and tap
    **PLAY**.
-4. The launcher writes its settings to the app's private files folder. Saves
-   and `gta_sa.set` also live in the app's private files folder, not in the
-   game folder, so reinstalling the APK over an older build keeps them.
+4. The launcher writes its settings to the app's private files folder. The
+   game's user files — the saves (`GTASAsf1.b` … `GTASAsf8.b`), `gta_sa.set`,
+   `settings.ini` and the gallery — live in **`<game folder>/user`**, where a
+   file manager can add a downloaded save. Reinstalling the APK keeps them;
+   the launcher's **Save folder**, **Import saves** and **Export saves**
+   buttons work on the same folder.
 
 The APK does not download anything and contains no Rockstar data. If the game
 files are missing or incomplete, the launcher tells you before starting.
@@ -86,9 +89,10 @@ files are missing or incomplete, the launcher tells you before starting.
 - **Physical controllers.** A paired Bluetooth or USB controller is merged into
   the same pad 0, and the game's own Controller Setup menu works.
 - **Launcher.** Resolution, fullscreen, OpenGL ES 2 driver, sound, on-screen
-  controls, button size, opacity, camera sensitivity and both camera invert
-  axes are configurable. Its **Join the official Discord** button opens
-  <https://discord.gg/q7F2nTwqey> for builds, updates and support.
+  controls, button size, opacity, camera sensitivity, both camera invert axes
+  and **Shadows** (Low / Off / High) are configurable. Its **Join the official
+  Discord** button opens <https://discord.gg/q7F2nTwqey> for builds, updates
+  and support.
 - **Diagnostics.** `GTA-SA/port.log` mirrors stdout/stderr, and the launcher's
   **Copy log** button copies the end of it, so a freeze can be reported without
   adb.
@@ -227,8 +231,12 @@ file check, and the **Copy log** action.
 
 ## Saves, settings and logs
 
-- **Saves and `gta_sa.set`** are in the app's private files folder, so they
-  survive an APK update and are not mixed into the game folder.
+- **Saves and `gta_sa.set`** are in **`<game folder>/user`**. Older builds kept
+  them in the app's private files folder; the port copies those over once, on
+  the first start after updating. The launcher's **SAVE FILES** card shows the
+  folder (**Copy path**), **Import saves** from the system file picker (a
+  `GTASAsfN.b` keeps its slot, any other name takes the first free one) and
+  **Export saves** to `Download/GTA-SA-Port/saves/`.
 - **`launcher.conf`** is in the app's private files folder.
 - **`port.log`** is in the game folder (`GTA-SA/port.log`) and mirrors the
   game's stdout/stderr. **Copy log** copies the last part of it.
@@ -274,6 +282,17 @@ errors.
 
 ## Release history
 
+### 1.0.6 — Shadows setting, save files in the game folder
+
+- **Shadows: Low / Off / High** in the launcher (default Low), the only shadow
+  setting the port has. Low cuts the expensive half of the shadow path — the
+  baked map polys, half the real-time casters and every other camera update;
+  Off removes ground shadows; High restores PC's full path.
+- **Saves in `<game folder>/user`**, with the **SAVE FILES** card: the folder
+  and its path, **Import saves** through the system file picker, **Export
+  saves** to Downloads. Older builds' saves are copied over once.
+- Version `1.0.6` (versionCode 19), installing over 1.0.5.
+
 ### 1.0.5 — official Discord, mouse-based drag camera
 
 - **Official Discord.** The launcher has a **Join the official Discord**
@@ -311,9 +330,12 @@ errors.
   rebinds only when the window has a real EGL surface again, not merely a
   surfaceless context. `port.log` reports the resume state under
   `GTASA_PORT_TRACE`.
-- **Cheaper real-time shadows.** The shadow resample camera is 32 x 32, two
-  blur passes instead of four, and each shadow's camera updates every other
-  frame, so the game's **Shadows** setting no longer drops frames on a phone.
+- **A Shadows setting.** The launcher's **GRAPHICS** card has **Shadows: Low /
+  Off / High** (default Low). The game has no shadow option of its own. Low
+  skips the map's baked shadow polys, keeps 8 real-time casters of 16, uses a
+  32 x 32 resample with one blur pass and updates each shadow's camera every
+  other frame; Off draws no ground shadows and is the fastest; High is PC's
+  path (baked shadows, 16 casters, 64 x 64, four passes, every frame).
 - **FPS counter.** The native loop samples `CTimer::m_FrameCounter` once a
   second and the Android overlay shows it top-left; the launcher's **FPS
   counter** switch turns it off.

@@ -502,7 +502,8 @@ endif()
 set(PLATFORM_GAME_SOURCES platform/osw_linux.cpp platform/cdstream_linux.cpp platform/aliases.cpp ${WINDOW_SOURCE}
     ${RENDER_SOURCE})
 set(PLATFORM_SOURCES platform/win32.cpp platform/crt.c platform/paths.cpp platform/settings.cpp platform/dinput_port.cpp
-    platform/diagnostics.cpp platform/hang_watchdog.cpp platform/modloader.cpp platform/asi_loader.cpp platform/mission_tools.cpp ${MOVIE_SOURCE}
+    platform/diagnostics.cpp platform/hang_watchdog.cpp platform/modloader.cpp platform/asi_loader.cpp platform/mission_tools.cpp
+    platform/shadow_quality.cpp ${MOVIE_SOURCE}
     ${PLATFORM_GAME_SOURCES})
 if(USERTRACKS_FFMPEG)
   list(APPEND PLATFORM_SOURCES ${USERTRACKS_SOURCE})

@@ -135,6 +135,9 @@ uint8 MainUnusedData[2] = {1, 1};
 bool DoRWStuffStartOfFrame_Horizon(Int16 TopRed, Int16 TopGreen, Int16 TopBlue, Int16 BottomRed, Int16 BottomGreen,
                                    Int16 BottomBlue, Int16 alpha);
 
+// the launcher's Shadows setting (platform/shadow_quality.cpp): 0 off, 1 low, 2 PC's full path
+extern "C" int PortShadowQuality();
+
 // PC-only stubs with no name or use in any source (was FAKEMATCH #2912; closed as unimprovable, maintainer 2026-11-19)
 // EmptyMainFunction2 and EmptyMainFunction3 are written as free functions with
 // invented names:
@@ -479,10 +482,14 @@ gColourBottom.alpha = 255;
         RwCameraSetFarClipPlane(Scene.camera, clipFarOld + n);
 
         CShadows::UpdateStaticShadows();
-        if (!CMirrors::bRenderingReflection)
-            CShadows::RenderStaticShadows();
-        if (!CMirrors::bRenderingReflection)
+        // the launcher's Shadows setting: off draws none, low skips the map's baked shadows (the stored object, tree
+        // and light shadows still draw), high is PC's path
+        int shadowQuality = PortShadowQuality();
+        if (shadowQuality != 0 && !CMirrors::bRenderingReflection) {
+            if (shadowQuality == 2)
+                CShadows::RenderStaticShadows();
             CShadows::RenderStoredShadows();
+        }
 
         RwCameraSetNearClipPlane(Scene.camera, clipNearOld);
         RwCameraSetFarClipPlane(Scene.camera, clipFarOld);
@@ -619,12 +626,18 @@ void RenderScene()
         void *alphaTestFunction;
         RwRenderStateGet(rwRENDERSTATEALPHATESTFUNCTION, &alphaTestFunction);
         RwRenderStateSet(rwRENDERSTATEALPHATESTFUNCTION, (void *)rwALPHATESTFUNCTIONALWAYS);
-        CShadows::RenderStaticShadows();
-        CShadows::RenderStoredShadows();
+        int shadowQuality2 = PortShadowQuality();
+        if (shadowQuality2 == 2)
+            CShadows::RenderStaticShadows();
+        if (shadowQuality2 != 0)
+            CShadows::RenderStoredShadows();
         RwRenderStateSet(rwRENDERSTATEALPHATESTFUNCTION, alphaTestFunction);
 #else
-        CShadows::RenderStaticShadows();
-        CShadows::RenderStoredShadows();
+        int shadowQuality2 = PortShadowQuality();
+        if (shadowQuality2 == 2)
+            CShadows::RenderStaticShadows();
+        if (shadowQuality2 != 0)
+            CShadows::RenderStoredShadows();
 #endif
 
         RwCameraEndUpdate(Scene.camera);

@@ -21,6 +21,9 @@
 #endif
 #include <stdlib.h>
 
+// the launcher's Shadows setting (platform/shadow_quality.cpp): 0 off, 1 low, 2 PC's full path
+extern "C" int PortShadowQuality();
+
 CRealTimeShadowManager g_realTimeShadowMan;
 
 // The file's .data (8d5208-8d5218), PC-only: nothing reads any of them, so they keep the file's linkage, or cl would
@@ -993,14 +996,20 @@ void CRealTimeShadowManager::Init()
     if (m_initialised)
         return;
 
+    // the launcher's Shadows setting: low resamples to 32 x 32 with one blur pass; high is PC's 64 x 64 and four.
+    // The shadow camera itself stays 128 x 128 either way, so the silhouette keeps its edges.
+    int quality = PortShadowQuality();
+    int blurPasses = quality == 1 ? 1 : REALTIME_SHADOW_BLUR_PASSES;
+    int resampleRes = quality == 1 ? 5 : REALTIME_SHADOW_RESAMPLE_RES;
+
     for (int32 i = 0; i < MAX_NUM_REALTIME_SHADOWS; i++)
     {
         m_pRealTimeShadows[i] = new CRealTimeShadow;
-        m_pRealTimeShadows[i]->Create(true, REALTIME_SHADOW_BLUR_PASSES, true);
+        m_pRealTimeShadows[i]->Create(true, blurPasses, true);
     }
 
-    m_IPCameraMB.Create(REALTIME_SHADOW_RESAMPLE_RES);
-    m_IPCameraGradient.Create(REALTIME_SHADOW_RESAMPLE_RES);
+    m_IPCameraMB.Create(resampleRes);
+    m_IPCameraGradient.Create(resampleRes);
 
     m_IPCameraGradient.MakeGradientRaster();
     m_initialised = true;
@@ -1030,11 +1039,12 @@ void CRealTimeShadowManager::Update()
         m_needReinit = false;
     }
 
-    // The shadow camera, resample and blur are the expensive part. Each shadow updates
-    // every other frame instead of every frame: its texture is still the last one, and
-    // the fade and the drawing below still run every frame. On phones this is about half
-    // the shadow cost, with no visible change for a walking player.
+    // The shadow camera, resample and blur are the expensive part. With the launcher's Shadows on low, each shadow
+    // updates every other frame instead of every frame: its texture is still the last one, and the fade and the
+    // drawing below still run every frame. Off skips the camera and the storing; the pool still fades out and returns.
     static uint32 shadowFrame;
+    const int quality = PortShadowQuality();
+    const int stride = quality == 1 ? 2 : 1;
 
     for (int32 i = 0; i < MAX_NUM_REALTIME_SHADOWS; i++)
     {
@@ -1057,15 +1067,18 @@ void CRealTimeShadowManager::Update()
             }
             else
             {
-                if (((shadowFrame + i) & 1) == 0)
-                    m_pRealTimeShadows[i]->Update();
-                CShadows::StoreRealTimeShadow(m_pRealTimeShadows[i]->m_pPhysical,
-                                              CTimeCycle::m_fShadowDisplacementX[CTimeCycle::m_CurrentStoredValue],
-                                              CTimeCycle::m_fShadowDisplacementY[CTimeCycle::m_CurrentStoredValue],
-                                              CTimeCycle::m_fShadowFrontX[CTimeCycle::m_CurrentStoredValue],
-                                              CTimeCycle::m_fShadowFrontY[CTimeCycle::m_CurrentStoredValue],
-                                              CTimeCycle::m_fShadowSideX[CTimeCycle::m_CurrentStoredValue],
-                                              CTimeCycle::m_fShadowSideY[CTimeCycle::m_CurrentStoredValue]);
+                if (quality != 0)
+                {
+                    if (((shadowFrame + i) % stride) == 0)
+                        m_pRealTimeShadows[i]->Update();
+                    CShadows::StoreRealTimeShadow(m_pRealTimeShadows[i]->m_pPhysical,
+                                                  CTimeCycle::m_fShadowDisplacementX[CTimeCycle::m_CurrentStoredValue],
+                                                  CTimeCycle::m_fShadowDisplacementY[CTimeCycle::m_CurrentStoredValue],
+                                                  CTimeCycle::m_fShadowFrontX[CTimeCycle::m_CurrentStoredValue],
+                                                  CTimeCycle::m_fShadowFrontY[CTimeCycle::m_CurrentStoredValue],
+                                                  CTimeCycle::m_fShadowSideX[CTimeCycle::m_CurrentStoredValue],
+                                                  CTimeCycle::m_fShadowSideY[CTimeCycle::m_CurrentStoredValue]);
+                }
             }
         }
     }
@@ -1093,6 +1106,10 @@ void CRealTimeShadowManager::ReInit()
 
 void CRealTimeShadowManager::DoShadowThisFrame(CPhysical *pPhysical)
 {
+    // Shadows off: no shadow camera to hand out. The pool's existing entries still fade out in Update.
+    if (PortShadowQuality() == 0)
+        return;
+
     bool8 isPlayer = false;
     if (pPhysical->GetIsTypePed())
         isPlayer = ((CPed *)pPhysical)->GetPedType() == PEDTYPE_PLAYER1;
@@ -1130,7 +1147,10 @@ CRealTimeShadow *CRealTimeShadowManager::GetRealTimeShadow(CPhysical *pPhysical)
         }
         else
         {
-            for (int i = 1; i < MAX_NUM_REALTIME_SHADOWS; i++)
+            // low keeps 8 casters (the player plus 7) instead of 16: in a busy street every caster is another clump
+            // rendered into its own camera and another stored shadow clipped through the map's geometry
+            int count = PortShadowQuality() == 1 ? 8 : MAX_NUM_REALTIME_SHADOWS;
+            for (int i = 1; i < count; i++)
             {
                 if (m_pRealTimeShadows[i]->m_pPhysical == NULL)
                     pRealTimeShadow = m_pRealTimeShadows[i];

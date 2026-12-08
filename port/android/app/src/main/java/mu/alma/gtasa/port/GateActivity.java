@@ -7,6 +7,7 @@ import android.content.ActivityNotFoundException;
 import android.content.ClipData;
 import android.content.ClipboardManager;
 import android.content.Context;
+import android.content.DialogInterface;
 import android.content.Intent;
 import android.content.SharedPreferences;
 import android.content.pm.PackageInfo;
@@ -39,9 +40,13 @@ import android.widget.Toast;
 
 import java.io.BufferedReader;
 import java.io.File;
+import java.io.FileInputStream;
+import java.io.FileOutputStream;
 import java.io.FileReader;
 import java.io.FileWriter;
 import java.io.IOException;
+import java.io.InputStream;
+import java.io.OutputStream;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.Comparator;
@@ -58,6 +63,7 @@ import java.util.Set;
 public class GateActivity extends Activity {
 
     private static final int REQUEST_STORAGE = 1;
+    private static final int REQUEST_IMPORT_SAVES = 2;
     private static final String DISCORD_URL = "https://discord.gg/q7F2nTwqey";
 
     private SharedPreferences prefs;
@@ -66,6 +72,7 @@ public class GateActivity extends Activity {
     private EditText dirField;
     private Spinner resolutionSpinner;
     private Spinner rendererSpinner;
+    private Spinner shadowsSpinner;
     private Switch fullscreenSwitch;
     private Switch fpsSwitch;
     private Switch controlsSwitch;
@@ -265,6 +272,51 @@ public class GateActivity extends Activity {
         folderNote.setPadding(0, dp(2), 0, dp(4));
         root.addView(folderNote);
 
+        // save files: the game reads and writes them in <game folder>/user, where a file manager can reach them
+        addSection(root, "SAVE FILES");
+        TextView saveNote = text(
+                "Saves live in <game folder>/user as GTASAsf1.b \u2026 GTASAsf8.b, so a downloaded "
+                        + "PC save can be copied there with any file manager. Saves made before this "
+                        + "build are moved over the first time the game starts.",
+                12, 0xFF7D878D, false);
+        saveNote.setPadding(0, 0, 0, dp(6));
+        root.addView(saveNote);
+
+        LinearLayout saveButtons = new LinearLayout(this);
+        saveButtons.setOrientation(LinearLayout.HORIZONTAL);
+        Button saveFolder = new Button(this);
+        saveFolder.setText("Save folder");
+        saveFolder.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                showSaveFolder();
+            }
+        });
+        Button importButton = new Button(this);
+        importButton.setText("Import saves");
+        importButton.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                importSaves();
+            }
+        });
+        Button exportSaves = new Button(this);
+        exportSaves.setText("Export saves");
+        exportSaves.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                exportSaves();
+            }
+        });
+        LinearLayout.LayoutParams saveButtonParams = new LinearLayout.LayoutParams(0,
+                ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
+        saveButtonParams.setMargins(0, 0, dp(6), 0);
+        saveButtons.addView(saveFolder, saveButtonParams);
+        saveButtons.addView(importButton, saveButtonParams);
+        saveButtons.addView(exportSaves, new LinearLayout.LayoutParams(0,
+                ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        root.addView(saveButtons, matchWrap());
+
         // display
         addSection(root, "DISPLAY");
         buildResolutions();
@@ -298,6 +350,24 @@ public class GateActivity extends Activity {
                 12, 0xFF7D878D, false);
         rendererNote.setPadding(0, dp(2), 0, dp(4));
         root.addView(rendererNote);
+
+        // the game has no shadow option of its own: this is the only place it is set
+        shadowsSpinner = new Spinner(this);
+        ArrayAdapter<String> shadowsAdapter = new ArrayAdapter<String>(this,
+                android.R.layout.simple_spinner_item,
+                new String[]{"Low (default)", "Off", "High"});
+        shadowsAdapter.setDropDownViewResource(android.R.layout.simple_spinner_dropdown_item);
+        shadowsSpinner.setAdapter(shadowsAdapter);
+        shadowsSpinner.setSelection(shadowsIndex(prefs.getString(LauncherSettings.KEY_SHADOWS,
+                LauncherSettings.DEFAULT_SHADOWS)));
+        addRow(root, "Shadows", shadowsSpinner, true);
+        TextView shadowsNote = text(
+                "Low draws the object, tree and light shadows but skips the map's baked ones, keeps 8 real-time "
+                        + "casters instead of 16 and updates them every other frame. Off removes ground shadows "
+                        + "entirely for the most frames; High is the PC path.",
+                12, 0xFF7D878D, false);
+        shadowsNote.setPadding(0, dp(2), 0, dp(4));
+        root.addView(shadowsNote);
 
         // audio: a switch for a device whose OpenSL output misbehaves
         addSection(root, "AUDIO");
@@ -638,6 +708,7 @@ public class GateActivity extends Activity {
                 .putInt(LauncherSettings.KEY_LOOK_SENSITIVITY, lookRow.get())
                 .putBoolean(LauncherSettings.KEY_LOOK_INVERT_X, invertXSwitch.isChecked())
                 .putBoolean(LauncherSettings.KEY_LOOK_INVERT_Y, invertYSwitch.isChecked())
+                .putString(LauncherSettings.KEY_SHADOWS, selectedShadows())
                 .apply();
     }
 
@@ -646,6 +717,24 @@ public class GateActivity extends Activity {
         if (resolutions.isEmpty() || index < 0)
             return new int[]{nativeWidth, nativeHeight};
         return resolutions.get(Math.min(resolutions.size() - 1, index));
+    }
+
+    /** The Shadows spinner's rows: Low (the default), Off, High. */
+    private static int shadowsIndex(String value) {
+        if ("off".equals(value))
+            return 1;
+        if ("high".equals(value))
+            return 2;
+        return 0;
+    }
+
+    private String selectedShadows() {
+        int index = shadowsSpinner.getSelectedItemPosition();
+        if (index == 1)
+            return "off";
+        if (index == 2)
+            return "high";
+        return "low";
     }
 
     /** The native entry point (main.c) reads these before starting the game. */
@@ -657,6 +746,7 @@ public class GateActivity extends Activity {
         out.append("fullscreen=").append(fullscreenSwitch.isChecked() ? 1 : 0).append('\n');
         out.append("renderer=").append(LauncherSettings.RENDERER).append('\n');
         out.append("audio=").append(soundSwitch.isChecked() ? "on" : "off").append('\n');
+        out.append("shadows=").append(selectedShadows()).append('\n');
         try {
             FileWriter writer = new FileWriter(new File(getFilesDir(), "launcher.conf"));
             writer.write(out.toString());
@@ -678,6 +768,210 @@ public class GateActivity extends Activity {
             Toast.makeText(this,
                     "No browser or Discord app found. The invite is discord.gg/q7F2nTwqey",
                     Toast.LENGTH_LONG).show();
+        }
+    }
+
+    // ---- save files ---------------------------------------------------------
+
+    /** The game's save folder: <game folder>/user (main.c creates and uses the same one). */
+    private File saveFolder() {
+        return new File(currentDir(), "user");
+    }
+
+    private void showSaveFolder() {
+        final String path = saveFolder().getAbsolutePath();
+        new AlertDialog.Builder(this)
+                .setTitle("Save files")
+                .setMessage(path + "\n\n"
+                        + "The game reads GTASAsf1.b \u2026 GTASAsf8.b from this folder when LOAD GAME "
+                        + "opens, and writes your saves here. Copy a PC save into it with any file "
+                        + "manager, or tap Import saves.")
+                .setPositiveButton("Copy path", new DialogInterface.OnClickListener() {
+                    @Override
+                    public void onClick(DialogInterface dialog, int which) {
+                        ClipboardManager clipboard =
+                                (ClipboardManager) getSystemService(Context.CLIPBOARD_SERVICE);
+                        clipboard.setPrimaryClip(ClipData.newPlainText("GTA SA Port saves", path));
+                        Toast.makeText(GateActivity.this, "Save folder path copied",
+                                Toast.LENGTH_SHORT).show();
+                    }
+                })
+                .setNeutralButton("Import", new DialogInterface.OnClickListener() {
+                    @Override
+                    public void onClick(DialogInterface dialog, int which) {
+                        importSaves();
+                    }
+                })
+                .setNegativeButton("Close", null)
+                .show();
+    }
+
+    private void importSaves() {
+        if (!hasStorageAccess()) {
+            showStorageDialog();
+            return;
+        }
+        Intent intent = new Intent(Intent.ACTION_OPEN_DOCUMENT);
+        intent.addCategory(Intent.CATEGORY_OPENABLE);
+        intent.setType("*/*");
+        intent.putExtra(Intent.EXTRA_ALLOW_MULTIPLE, true);
+        try {
+            startActivityForResult(intent, REQUEST_IMPORT_SAVES);
+        } catch (ActivityNotFoundException e) {
+            Toast.makeText(this, "No file picker found on this device", Toast.LENGTH_LONG).show();
+        }
+    }
+
+    @Override
+    protected void onActivityResult(int requestCode, int resultCode, Intent data) {
+        super.onActivityResult(requestCode, resultCode, data);
+        if (requestCode != REQUEST_IMPORT_SAVES || resultCode != RESULT_OK || data == null)
+            return;
+        List<Uri> uris = new ArrayList<Uri>();
+        ClipData clip = data.getClipData();
+        if (clip != null) {
+            for (int i = 0; i < clip.getItemCount(); i++)
+                uris.add(clip.getItemAt(i).getUri());
+        } else if (data.getData() != null) {
+            uris.add(data.getData());
+        }
+        int copied = copySaves(uris);
+        if (copied > 0)
+            Toast.makeText(this, "Imported " + copied + " save" + (copied == 1 ? "" : "s")
+                    + " into " + saveFolder().getAbsolutePath(), Toast.LENGTH_LONG).show();
+    }
+
+    /** Copies picked files into the save folder as GTASAsf1.b … GTASAsf8.b. Returns how many were copied. */
+    private int copySaves(List<Uri> uris) {
+        File folder = saveFolder();
+        if (!folder.isDirectory() && !folder.mkdirs()) {
+            Toast.makeText(this, "Could not create " + folder.getAbsolutePath()
+                    + ". Grant storage access.", Toast.LENGTH_LONG).show();
+            return 0;
+        }
+        int copied = 0;
+        for (Uri uri : uris) {
+            String name = displayName(uri);
+            int slot = saveSlot(name);
+            if (slot < 0)
+                slot = firstFreeSlot(folder);
+            if (slot < 0) {
+                Toast.makeText(this, "All eight save slots are full. Delete one first.",
+                        Toast.LENGTH_LONG).show();
+                break;
+            }
+            File target = new File(folder, "GTASAsf" + slot + ".b");
+            InputStream in = null;
+            OutputStream out = null;
+            try {
+                in = getContentResolver().openInputStream(uri);
+                if (in == null)
+                    throw new IOException("no stream");
+                out = new FileOutputStream(target);
+                byte[] buffer = new byte[16384];
+                int count;
+                while ((count = in.read(buffer)) > 0)
+                    out.write(buffer, 0, count);
+                copied++;
+            } catch (IOException e) {
+                Toast.makeText(this, "Could not read " + name + ": " + e.getMessage(),
+                        Toast.LENGTH_LONG).show();
+            } finally {
+                closeQuietly(in);
+                closeQuietly(out);
+            }
+        }
+        return copied;
+    }
+
+    private void exportSaves() {
+        File folder = saveFolder();
+        File outDir = new File(Environment.getExternalStoragePublicDirectory(
+                Environment.DIRECTORY_DOWNLOADS), "GTA-SA-Port/saves");
+        if (!outDir.isDirectory() && !outDir.mkdirs()) {
+            Toast.makeText(this, "Could not create " + outDir.getAbsolutePath(),
+                    Toast.LENGTH_LONG).show();
+            return;
+        }
+        File[] files = folder.listFiles();
+        int copied = 0;
+        if (files != null) {
+            for (File file : files) {
+                if (!file.isFile() || saveSlot(file.getName()) < 0)
+                    continue;
+                InputStream in = null;
+                OutputStream out = null;
+                try {
+                    in = new FileInputStream(file);
+                    out = new FileOutputStream(new File(outDir, file.getName()));
+                    byte[] buffer = new byte[16384];
+                    int count;
+                    while ((count = in.read(buffer)) > 0)
+                        out.write(buffer, 0, count);
+                    copied++;
+                } catch (IOException e) {
+                    // one unreadable save must not stop the rest
+                } finally {
+                    closeQuietly(in);
+                    closeQuietly(out);
+                }
+            }
+        }
+        Toast.makeText(this, copied == 0 ? "No saves to export yet"
+                : "Exported " + copied + " save" + (copied == 1 ? "" : "s") + " to "
+                        + outDir.getAbsolutePath(), Toast.LENGTH_LONG).show();
+    }
+
+    /** GTASAsfN.b (any case) -> N, though GTASA's own are 1…8; -1 for anything else. */
+    private static int saveSlot(String name) {
+        if (name == null)
+            return -1;
+        String lower = name.toLowerCase(java.util.Locale.US);
+        if (!lower.startsWith("gtasasf") || !lower.endsWith(".b"))
+            return -1;
+        String digits = lower.substring(7, lower.length() - 2);
+        if (digits.length() != 1)
+            return -1;
+        char digit = digits.charAt(0);
+        if (digit < '1' || digit > '8')
+            return -1;
+        return digit - '0';
+    }
+
+    private static int firstFreeSlot(File folder) {
+        for (int slot = 1; slot <= 8; slot++) {
+            if (!new File(folder, "GTASAsf" + slot + ".b").exists())
+                return slot;
+        }
+        return -1;
+    }
+
+    private String displayName(Uri uri) {
+        String name = null;
+        android.database.Cursor cursor = null;
+        try {
+            cursor = getContentResolver().query(uri, null, null, null, null);
+            if (cursor != null && cursor.moveToFirst()) {
+                int column = cursor.getColumnIndex(android.provider.OpenableColumns.DISPLAY_NAME);
+                if (column >= 0)
+                    name = cursor.getString(column);
+            }
+        } catch (Exception e) {
+            // fall through to the URI's own name
+        } finally {
+            if (cursor != null)
+                cursor.close();
+        }
+        return name != null ? name : uri.getLastPathSegment();
+    }
+
+    private static void closeQuietly(java.io.Closeable stream) {
+        if (stream != null) {
+            try {
+                stream.close();
+            } catch (IOException e) {
+                // nothing to do
+            }
         }
     }
 

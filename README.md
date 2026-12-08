@@ -256,24 +256,29 @@ a commercial release. Back up your saves.
 **What you need:** your own PC GTA San Andreas 1.0 folder, copied to `/storage/emulated/0/GTA-SA/`. The APK contains
 no game assets.
 
-**Known limits:** `.asi` and CLEO plugins are compiled x86 Windows code and do not run on arm64; 1.0.5 does not load
+**Known limits:** `.asi` and CLEO plugins are compiled x86 Windows code and do not run on arm64; 1.0.6 does not load
 the modloader, so loose-file and replacement-data mods are ignored; the renderer is OpenGL ES 2 only; there is no
 online multiplayer.
 
-The latest release is 1.0.5, which adds the port's **official Discord server**
-(<https://discord.gg/q7F2nTwqey>, also a button in the launcher) and restores
-the drag-to-look camera to relative mouse motion, the input the PC's
-third-person camera reads. It keeps everything from 1.0.4: an on-screen
-D-pad that answers conversations (right = yes, left = no), a Rockstar-style
-launcher, cheaper real-time shadows and an FPS counter, the black-screen fix
-after switching apps or locking the phone, **Retry**/**Skip mission** on every
-mission including scripted intros, minimap waypoints by tapping the radar,
-and an unmodded game running on its own data. It also loads native arm64
-plugins with the folder and `global.ini` rules of
-[Ultimate ASI Loader](https://github.com/ThirteenAG/Ultimate-ASI-Loader);
+The latest release is 1.0.6, which adds a real **Shadows** setting to the
+launcher — Low (the default), Off and High, since the game has no shadow
+option of its own — and moves the game's user folder to **`<game folder>/user`**
+so saves can be dropped in with a file manager, with **Import**/**Export
+saves** buttons in the launcher; saves from older builds are moved over once.
+It keeps everything from 1.0.5: the port's **official Discord server**
+(<https://discord.gg/q7F2nTwqey>, also a button in the launcher) and the
+drag-to-look camera that reads relative mouse motion, the input the PC's
+third-person camera uses. From 1.0.4: an on-screen D-pad that answers
+conversations (right = yes, left = no), a Rockstar-style launcher, an FPS
+counter, the black-screen fix after switching apps or locking the phone,
+**Retry**/**Skip mission** on every mission including scripted intros,
+minimap waypoints by tapping the radar, and an unmodded game running on its
+own data. It also loads native arm64 plugins with the folder and `global.ini`
+rules of [Ultimate ASI Loader](https://github.com/ThirteenAG/Ultimate-ASI-Loader);
 Windows `.asi` and CLEO plugins still cannot run. Its notes are in
-[RELEASE-1.0.5.md](RELEASE-1.0.5.md); 1.0.4 added the drag camera,
-conversations and the resume fix
+[RELEASE-1.0.6.md](RELEASE-1.0.6.md); 1.0.5 added the Discord server and the
+mouse camera ([RELEASE-1.0.5.md](RELEASE-1.0.5.md)), 1.0.4 added the drag
+camera, conversations and the resume fix
 ([RELEASE-1.0.4.md](RELEASE-1.0.4.md)), 1.0.3 added mission retry and skip
 ([RELEASE-1.0.3.md](RELEASE-1.0.3.md)), 1.0.2 added the first stage of the PC
 Mod Loader port ([RELEASE-1.0.2.md](RELEASE-1.0.2.md)), 1.0.1 added the folder

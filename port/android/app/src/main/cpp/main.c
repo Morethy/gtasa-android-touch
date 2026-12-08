@@ -30,7 +30,7 @@
 /* Bumped with build.gradle's versionName: the launcher shows the same string, so a
  * report can tell a new build from an old one at a glance. */
 #ifndef PORT_VERSION
-#define PORT_VERSION "1.0.5"
+#define PORT_VERSION "1.0.6"
 #endif
 
 /* The folder the player copies the PC game into (GateActivity checks it too). */
@@ -193,6 +193,81 @@ static int game_files_at(const char *dir)
     return access(path, R_OK) == 0;
 }
 
+/* Copies a file when the destination is missing: the saves and settings made while the port
+ * kept the user folder in the app's private storage. */
+static void copy_if_missing(const char *from, const char *to)
+{
+    FILE *in;
+    FILE *out;
+    char buffer[16384];
+    size_t count;
+
+    if (access(to, F_OK) == 0 || access(from, R_OK) != 0)
+        return;
+    in = fopen(from, "rb");
+    if (!in)
+        return;
+    out = fopen(to, "wb");
+    if (!out) {
+        fclose(in);
+        return;
+    }
+    while ((count = fread(buffer, 1, sizeof(buffer), in)) > 0)
+        fwrite(buffer, 1, count, out);
+    fclose(out);
+    fclose(in);
+}
+
+/* One-time move of the saves and settings from the old private user folder to the new visible one. */
+static void copy_old_user_files(const char *old_dir, const char *new_dir)
+{
+    static const char *names[] = {"GTASAsf1.b", "GTASAsf2.b", "GTASAsf3.b", "GTASAsf4.b",
+                                  "GTASAsf5.b", "GTASAsf6.b", "GTASAsf7.b", "GTASAsf8.b",
+                                  "gta_sa.set", "settings.ini", NULL};
+    char from[1200];
+    char to[1200];
+    char marker[1200];
+    FILE *done;
+    int i;
+
+    snprintf(marker, sizeof(marker), "%s/.migrated", new_dir);
+    if (access(marker, F_OK) == 0)
+        return;
+    for (i = 0; names[i]; i++) {
+        snprintf(from, sizeof(from), "%s/%s", old_dir, names[i]);
+        snprintf(to, sizeof(to), "%s/%s", new_dir, names[i]);
+        copy_if_missing(from, to);
+    }
+    done = fopen(marker, "wb");
+    if (done)
+        fclose(done);
+}
+
+/* The user's files (saves, gta_sa.set, settings, gallery) live in <game folder>/user, so a downloaded
+ * GTASAsf1.b can be dropped in with a file manager, the way modloader folders used to be dropped into
+ * the game folder. If that folder cannot be written (the all-files access was not granted), the app's
+ * own private user folder is kept instead. */
+static void choose_user_folder(const char *game_dir, const char *internal, char *user, unsigned size)
+{
+    char candidate[1024];
+
+    snprintf(candidate, sizeof(candidate), "%s/user", game_dir);
+    mkdir(candidate, 0770);
+    if (access(candidate, W_OK) == 0) {
+        if (internal && *internal) {
+            char old[1024];
+            snprintf(old, sizeof(old), "%s/user", internal);
+            copy_old_user_files(old, candidate);
+        }
+        snprintf(user, size, "%s", candidate);
+        return;
+    }
+    if (internal && *internal)
+        snprintf(user, size, "%s/user", internal);
+    else
+        snprintf(user, size, "/data/data/mu.alma.gtasa.port/files/user");
+}
+
 /* The launcher's settings (GateActivity writes launcher.conf into the app's files
  * folder): the game folder, the video mode and fullscreen. The native port reads
  * these as the environment variables it already knows. */
@@ -208,6 +283,7 @@ static void read_launcher_conf(const char *internal, char *game_dir, size_t game
     unsetenv("GTASA_PORT_WINDOWED");
     unsetenv("GTASA_RENDERER");
     unsetenv("GTASA_PORT_AUDIO");
+    unsetenv("GTASA_PORT_SHADOWS");
 
     snprintf(path, sizeof(path), "%s/launcher.conf", internal);
     file = fopen(path, "r");
@@ -242,6 +318,8 @@ static void read_launcher_conf(const char *internal, char *game_dir, size_t game
             setenv("GTASA_RENDERER", value, 1);
         else if (!strcmp(key, "audio") && !strcmp(value, "off"))
             setenv("GTASA_PORT_AUDIO", "off", 1);
+        else if (!strcmp(key, "shadows") && *value)
+            setenv("GTASA_PORT_SHADOWS", value, 1);
     }
     fclose(file);
 }
@@ -303,6 +381,9 @@ int main(int argc, char **argv)
     }
 
     setenv("GTASA_DATA", dir, 1);
+    /* the user's files where a file manager can reach them: <game folder>/user */
+    choose_user_folder(dir, internal, user, sizeof(user));
+    mkdir(user, 0770);
     setenv("GTASA_USER_DIR", user, 1);
 
     __android_log_print(ANDROID_LOG_INFO, LOG_TAG, "game data %s", dir);

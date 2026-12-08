@@ -37,6 +37,9 @@
 #include "../RwStuff/TxdStore.h"
 #include "../Core/ModelIds.h"
 
+// the launcher's Shadows setting (platform/shadow_quality.cpp): 0 off, 1 low, 2 PC's full path
+extern "C" int PortShadowQuality();
+
 // Android's (its Shadows.cpp:31; libGTASA's DWARF has it): nothing on PC reads it, the first of this file's .data (8d5220)
 UInt32 Colours[8] = {0xffffffff, 0xff0000ff, 0x00ff00ff, 0x0000ffff, 0xffff00ff, 0xff00ffff, 0x00ffffff, 0x000000ff};
 
@@ -320,6 +323,10 @@ void CShadows::StoreShadowToBeRendered(UInt8 Type, RwTexture *pTexture, CVector 
                                        float ShadowDepth, bool OnWater, float TextureScale,
                                        CRealTimeShadow *pRealTimeShadow, bool bIsPlayer)
 {
+    // Shadows off: nothing will be drawn, so do not fill the frame's list
+    if (PortShadowQuality() == 0)
+        return;
+
     if (ShadowsStoredToBeRendered < MAX_STORED_SHADOWS)
     {
         CStoredShadow *pStoredShadow = &asShadowsStored[ShadowsStoredToBeRendered];
