@@ -279,6 +279,10 @@ errors.
 - **A mod's own `.img` is used as-is.** A replacement `gta3.img` must be a
   complete, valid archive; a partial or broken one breaks streaming.
 - **No Vulkan renderer.**
+- **User tracks play MP3, OGG and WAV only.** PC's scan also lists `.wma`,
+  `.m4a`, `.aac` and `.mov`, but Android has no decoder for them (no Windows
+  Media or QuickTime), so those are skipped. **Add music** accepts only the
+  three playable formats; convert anything else first.
 - **No online multiplayer.**
 - **Some PC mods still break.** A mod that depends on an `.asi`, a CLEO
   script, a custom executable hook, or an unsupported data format will not
