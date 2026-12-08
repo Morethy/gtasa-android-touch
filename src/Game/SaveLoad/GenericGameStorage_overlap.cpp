@@ -210,18 +210,31 @@ bool CGenericGameStorage::GenericLoad(bool &bWrongVersion)
 
     ms_bLoading = true;
 
+#if defined(GTA_PORT)
+    fprintf(stderr, "save: loading '%s', %u bytes\n", ms_LoadFileName, (unsigned)ms_FileSize);
+#endif
+
     char tag[SAVE_BLOCK_TAG_LENGTH];
 
     for (int32 block = 0; block < BLOCK_NUMBLOCKS; block++)
     {
+#if defined(GTA_PORT)
+        fprintf(stderr, "save: block %d/%d at %u\n", block, BLOCK_NUMBLOCKS, (unsigned)ms_FilePos);
+#endif
         if (!LoadDataFromWorkBuffer(tag, SAVE_BLOCK_TAG_LENGTH))
         {
+#if defined(GTA_PORT)
+            fprintf(stderr, "save: block %d tag read failed\n", block);
+#endif
             CloseFile();
             return false;
         }
 
         if (CGeneral::faststrncmp(tag, ms_BlockTagName, SAVE_BLOCK_TAG_LENGTH) != 0)
         {
+#if defined(GTA_PORT)
+            fprintf(stderr, "save: block %d bad tag '%.5s'\n", block, tag);
+#endif
             if (block > 0)
                 ReportError((eBlocks)(block - 1), SLERROR_SYNC);
             // the simple variables are already applied: put the running game's back
@@ -327,6 +340,9 @@ bool CGenericGameStorage::GenericLoad(bool &bWrongVersion)
 
         if (ms_bFailed)
         {
+#if defined(GTA_PORT)
+            fprintf(stderr, "save: block %d failed\n", block);
+#endif
             ReportError((eBlocks)block, SLERROR_LOAD);
             CloseFile();
             ms_bLoading = false;
@@ -338,6 +354,10 @@ bool CGenericGameStorage::GenericLoad(bool &bWrongVersion)
 
     if (!CloseFile())
         return false;
+
+#if defined(GTA_PORT)
+    fprintf(stderr, "save: all %d blocks loaded\n", BLOCK_NUMBLOCKS);
+#endif
 
     DoGameSpecificStuffAfterSucessLoad();
 
@@ -562,7 +582,13 @@ bool CGenericGameStorage::LoadWorkBuffer()
 
     // Android's align4bytes
     if (SizeOfData != ((SizeOfData + 3) & ~3))
+    {
+#if defined(GTA_PORT)
+        fprintf(stderr, "save: last chunk of %u bytes is not 4-aligned (pos %u, size %u)\n",
+                (unsigned)SizeOfData, (unsigned)ms_FilePos, (unsigned)ms_FileSize);
+#endif
         return false;
+    }
 
     {
         int32 AmountRead = CFileMgr::Read(ms_FileHandle, (char *)ms_WorkBuffer, SizeOfData);
@@ -594,6 +620,10 @@ bool CGenericGameStorage::OpenFileForReading(char *FileName, UInt32 SlotNumber)
     }
 
     ms_FileHandle = CFileMgr::OpenFile(ms_LoadFileName, "rb");
+
+#if defined(GTA_PORT)
+    fprintf(stderr, "save: open '%s' -> %s\n", ms_LoadFileName, ms_FileHandle ? "ok" : "FAILED");
+#endif
 
     if (ms_FileHandle == 0)
     {
@@ -652,9 +682,15 @@ bool CGenericGameStorage::CheckSlotDataValid(int SlotNumber)
     if (CheckDataNotCorrupt(SlotNumber, fileName))
     {
         CStreaming::DeleteAllRwObjects();
+#if defined(GTA_PORT)
+        fprintf(stderr, "save: slot %d '%s' valid\n", SlotNumber, fileName);
+#endif
         return true;
     }
 
+#if defined(GTA_PORT)
+    fprintf(stderr, "save: slot %d '%s' corrupt\n", SlotNumber, fileName);
+#endif
     PcSaveHelper.SetErrorCode(LOAD_NOT_SUCCESS_FILE_CORRUPT);
     return false;
 }

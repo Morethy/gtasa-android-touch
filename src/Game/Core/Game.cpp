@@ -384,6 +384,9 @@ void CGame::ReloadIPLs()
 // 7258887293). PC's bodies have nothing of their own that could hold them.
 void CGame::ShutDownForRestart()
 {
+#if defined(GTA_PORT)
+    fprintf(stderr, "restart: shutdown start (load=%d)\n", (int)FrontEndMenuManager.WantsToLoad);
+#endif
     D3DPoolsSetEnabled(0);
 
     CVehicleRecording::ShutDown();
@@ -409,15 +412,24 @@ void CGame::ShutDownForRestart()
 
     CRopes::Shutdown();
     CWorld::ClearForRestart();
+#if defined(GTA_PORT)
+    fprintf(stderr, "restart: world cleared\n");
+#endif
 
     CGameLogic::ClearSkip(false);
     CTimer::Shutdown();
 
     CStreaming::ReInit();
+#if defined(GTA_PORT)
+    fprintf(stderr, "restart: streaming reinitialised\n");
+#endif
 
     CRadar::RemoveRadarSections();
 
     FrontEndMenuManager.UnloadTextures();
+#if defined(GTA_PORT)
+    fprintf(stderr, "restart: front-end textures unloaded\n");
+#endif
 
     CSetPieces::Init();
 
@@ -446,12 +458,19 @@ void CGame::ShutDownForRestart()
     TidyUpMemory(false, false);
 
     CVehicle::ms_forceVehicleLightsOff = false;
+#if defined(GTA_PORT)
+    fprintf(stderr, "restart: shutdown done\n");
+#endif
 }
 
 void CGame::InitialiseWhenRestarting()
 {
     CRGBA ScreenColor(255, 255, 255, 255);
     bool bWrongVersion;
+
+#if defined(GTA_PORT)
+    fprintf(stderr, "restart: init start (load=%d)\n", (int)FrontEndMenuManager.WantsToLoad);
+#endif
 
     CTimer::Initialise();
 
@@ -466,12 +485,21 @@ void CGame::InitialiseWhenRestarting()
             CGenericGameStorage::RestoreForStartLoad();
 
             CStreaming::RemoveBigBuildings();
+#if defined(GTA_PORT)
+            fprintf(stderr, "restart: big buildings removed\n");
+#endif
         }
     }
 
     ReInitGameObjectVariables();
+#if defined(GTA_PORT)
+    fprintf(stderr, "restart: game variables reinitialised\n");
+#endif
 
     CTimeCycle::InitForRestart();
+#if defined(GTA_PORT)
+    fprintf(stderr, "restart: timecycle initialised\n");
+#endif
 
     CWeaponEffects::Init();
 
@@ -485,9 +513,15 @@ void CGame::InitialiseWhenRestarting()
         if (CGenericGameStorage::GenericLoad(bWrongVersion))
         {
             CTrain::InitTrains();
+#if defined(GTA_PORT)
+            fprintf(stderr, "restart: save loaded\n");
+#endif
         }
         else
         {
+#if defined(GTA_PORT)
+            fprintf(stderr, "restart: save load FAILED (wrong version %d)\n", (int)bWrongVersion);
+#endif
             int i;
             const int WaitLoopNumIterations = 50;
             for (i = 0; i < WaitLoopNumIterations; i++)
@@ -525,6 +559,9 @@ void CGame::InitialiseWhenRestarting()
     AudioEngine.InitialiseRadioStationID(FrontEndMenuManager.m_PrefsRadioStation);
 
     D3DPoolsSetEnabled(1);
+#if defined(GTA_PORT)
+    fprintf(stderr, "restart: init done\n");
+#endif
 }
 
 void CGame::Process()

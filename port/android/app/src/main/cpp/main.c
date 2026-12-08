@@ -30,7 +30,7 @@
 /* Bumped with build.gradle's versionName: the launcher shows the same string, so a
  * report can tell a new build from an old one at a glance. */
 #ifndef PORT_VERSION
-#define PORT_VERSION "1.0.6"
+#define PORT_VERSION "1.0.6-dbg1"
 #endif
 
 /* The folder the player copies the PC game into (GateActivity checks it too). */
@@ -143,6 +143,20 @@ static void port_log_open(const char *dir)
     fprintf(port_log, "\n==== GTA SA Port %s, %s ====\n", PORT_VERSION, stamp);
     fprintf(port_log, "game folder: %s\n", dir);
     fflush(port_log);
+}
+
+/* Written straight to port.log from a signal handler (osw_linux.cpp's CrashHandler):
+ * the reader thread below dies with the process, so a line sent through the pipe at
+ * crash time can be lost. Async-signal-safe: write and fsync only, no stdio. */
+void PortLogDirect(const char *text, int length)
+{
+    if (port_log) {
+        if (write(fileno(port_log), text, (size_t)length) < 0) {
+        }
+        fsync(fileno(port_log));
+    }
+    if (write(STDERR_FILENO, text, (size_t)length) < 0) {
+    }
 }
 
 static void *logcat_reader(void *arg)

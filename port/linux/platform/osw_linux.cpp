@@ -33,6 +33,11 @@
 #include <time.h>
 #include <unistd.h>
 
+#if defined(__ANDROID__)
+#include <dlfcn.h>
+#include <ucontext.h>
+#endif
+
 #include "Core/Camera.h"
 #include "Vehicles/Vehicle.h"
 #include "win/GameState.h"
@@ -1896,15 +1901,69 @@ static void DescribeGameForHang(char *text, unsigned size)
              FrontEndMenuManager.m_field5c ? ", in the menu" : "", CLoadingScreen::IsActive() ? ", loading" : "");
 }
 
-// A crash prints the game state and a backtrace to stderr (no Windows crash dialog to fall back on)
-static void CrashHandler(int signal)
+// A crash prints the game state and a backtrace to stderr (no Windows crash dialog to fall back on).
+// On Android the stderr pipe's reader dies with the process, so the report also goes straight
+// to port.log (main.c's PortLogDirect); the addresses are the module's, for addr2line after the fact.
+#if defined(__ANDROID__)
+extern "C" void PortLogDirect(const char *text, int length);
+static void CrashWrite(const char *text)
+{
+    PortLogDirect(text, (int)strlen(text));
+}
+#else
+static void CrashWrite(const char *text)
+{
+    if (write(2, text, strlen(text)) < 0) {
+    }
+}
+#endif
+
+static void CrashHandler(int signal, siginfo_t *info, void *context)
 {
     void *frames[64];
-    char text[64];
-    int length = snprintf(text, sizeof(text), "signal %d in game state %u\n", signal, (unsigned)gGameState);
-    if (write(2, text, length) < 0) {
+    char text[512];
+    uintptr_t pc = 0, base = 0;
+    int length, i, count;
+
+#if defined(__aarch64__)
+    if (context)
+        pc = (uintptr_t)((ucontext_t *)context)->uc_mcontext.pc;
+#endif
+
+    length = snprintf(text, sizeof(text), "\n*** CRASH: signal %d code %d fault %p pc %p state %u frame %u\n",
+                      signal, info ? info->si_code : 0, info ? info->si_addr : NULL, (void *)pc,
+                      (unsigned)gGameState, (unsigned)CTimer::m_FrameCounter);
+    CrashWrite(text);
+
+    count = backtrace(frames, 64);
+    for (i = 0; i < count; i++) {
+#if defined(__ANDROID__)
+        Dl_info symbol;
+        uintptr_t address = (uintptr_t)frames[i];
+        const char *name = "?";
+        unsigned long offset = 0;
+        memset(&symbol, 0, sizeof(symbol));
+        if (dladdr(frames[i], &symbol)) {
+            if (!base && symbol.dli_fbase)
+                base = (uintptr_t)symbol.dli_fbase;
+            if (symbol.dli_sname) {
+                name = symbol.dli_sname;
+                offset = (unsigned long)(address - (uintptr_t)symbol.dli_saddr);
+            } else {
+                name = symbol.dli_fname ? symbol.dli_fname : "?";
+                offset = (unsigned long)(address - (uintptr_t)symbol.dli_fbase);
+            }
+        }
+        length = snprintf(text, sizeof(text), "  #%02d %p %s+0x%lx\n", i, (void *)address, name, offset);
+        CrashWrite(text);
+#else
+        length = snprintf(text, sizeof(text), "  #%02d %p\n", i, frames[i]);
+        CrashWrite(text);
+#endif
     }
-    backtrace_symbols_fd(frames, backtrace(frames, 64), 2);
+
+    length = snprintf(text, sizeof(text), "*** CRASH END base %p (port.log is the game folder's)\n", (void *)base);
+    CrashWrite(text);
     _exit(128 + signal);
 }
 
@@ -1968,8 +2027,8 @@ int main(int argc, char **argv)
         sigaltstack(&alternate, NULL);
         struct sigaction action;
         memset(&action, 0, sizeof(action));
-        action.sa_handler = CrashHandler;
-        action.sa_flags = SA_ONSTACK | SA_RESETHAND;
+        action.sa_sigaction = CrashHandler;
+        action.sa_flags = SA_ONSTACK | SA_RESETHAND | SA_SIGINFO;
         sigaction(SIGSEGV, &action, NULL);
         sigaction(SIGBUS, &action, NULL);
         sigaction(SIGFPE, &action, NULL);
