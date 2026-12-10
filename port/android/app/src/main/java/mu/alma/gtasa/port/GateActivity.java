@@ -549,7 +549,7 @@ public class GateActivity extends Activity {
 
         TextView footer = text(
                 "CONTROLS\n"
-                        + "Left thumb moves. Drag anywhere else to turn the camera. "
+                        + "Touch the joystick's half of the screen to move. Drag on the other half to turn the camera. "
                         + "Cross fires or accelerates, Square sprints or brakes, Triangle jumps or "
                         + "pulls the handbrake, Circle enters or exits. L1/L2 and R1/R2 are the "
                         + "shoulders, Start pauses, Select changes the camera. The joystick also "

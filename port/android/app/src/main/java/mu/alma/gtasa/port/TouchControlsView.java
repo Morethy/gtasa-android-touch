@@ -273,24 +273,29 @@ public class TouchControlsView extends View implements Runnable {
         }
 
         Control stick = controlForStick();
-        if (stick != null && stick.item.visible && stick.item.isStick()) {
-            float dx = x - stickHomeX;
-            float dy = y - stickHomeY;
-            if (Math.hypot(dx, dy) <= stickRadius * 1.35f) {
-                if (stickPointer == -1) {
-                    stickPointer = id;
-                    stickX = stickHomeX;
-                    stickY = stickHomeY;
-                    stickOriginX = stickX;
-                    stickOriginY = stickY;
-                    knobX = stickX;
-                    knobY = stickY;
-                    stick.pressed = true;
-                    for (int d = 0; d < 4; d++)
-                        setMenuDirection(d, false);
-                }
-                return;
+        boolean stickOnRight = stickHomeX >= width * 0.5f;
+        boolean inStickHalf = stickOnRight ? x >= width * 0.5f : x < width * 0.5f;
+        if (stick != null && stick.item.visible && stick.item.isStick() && inStickHalf) {
+            if (stickPointer == -1) {
+                float margin = stickRadius * 0.75f;
+                stickPointer = id;
+                stickX = Math.max(margin, Math.min(x, width - margin));
+                stickY = Math.max(margin, Math.min(y, height - margin));
+                stickOriginX = stickX;
+                stickOriginY = stickY;
+                knobX = stickX;
+                knobY = stickY;
+                stick.pressed = true;
+                for (int d = 0; d < 4; d++)
+                    setMenuDirection(d, false);
             }
+            if (!frontend) {
+                tapPointer = id;
+                tapDownX = x;
+                tapDownY = y;
+                tapDownTime = event.getEventTime();
+            }
+            return;
         }
 
         if (!frontend && lookPointer == -1) {
