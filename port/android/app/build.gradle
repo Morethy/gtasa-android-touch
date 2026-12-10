@@ -2,6 +2,14 @@ plugins {
     id 'com.android.application'
 }
 
+def releaseStore = System.getenv('SIGNING_STORE_FILE')
+def hasReleaseSigning = releaseStore != null && !releaseStore.isEmpty()
+def cmakeArguments = ['-DANDROID_STL=c++_static']
+if (System.getenv('USE_CCACHE') == '1') {
+    cmakeArguments << '-DCMAKE_C_COMPILER_LAUNCHER=ccache'
+    cmakeArguments << '-DCMAKE_CXX_COMPILER_LAUNCHER=ccache'
+}
+
 android {
     namespace 'mu.alma.gtasa.port'
     compileSdk 34
@@ -11,8 +19,8 @@ android {
         applicationId 'mu.alma.gtasa.port'
         minSdk 24
         targetSdk 34
-        versionCode 22
-        versionName '1.0.6'
+        versionCode 23
+        versionName '1.1.0'
 
         ndk {
             abiFilters 'arm64-v8a'
@@ -21,7 +29,7 @@ android {
         externalNativeBuild {
             cmake {
                 cFlags '-O2'
-                arguments '-DANDROID_STL=c++_static'
+                arguments(*cmakeArguments)
             }
         }
     }
@@ -34,14 +42,21 @@ android {
     }
 
     signingConfigs {
-        // A fixed key in the repository, so every CI build has the same signature and
-        // a new APK installs over the old one (Android refuses updates signed by a
-        // different key). It is a sideloading key, not a store key.
+        // The repository key keeps sideload debug builds compatible with older
+        // installs. CI signs release APKs with the private key in SIGNING_*.
         sideload {
             storeFile file('../keystore/debug.keystore')
             storePassword 'gtasaport'
             keyAlias 'gtasa'
             keyPassword 'gtasaport'
+        }
+        if (hasReleaseSigning) {
+            release {
+                storeFile file(releaseStore)
+                storePassword System.getenv('SIGNING_STORE_PASSWORD')
+                keyAlias System.getenv('SIGNING_KEY_ALIAS')
+                keyPassword System.getenv('SIGNING_KEY_PASSWORD')
+            }
         }
     }
 
@@ -52,7 +67,7 @@ android {
         }
         release {
             minifyEnabled false
-            signingConfig signingConfigs.sideload
+            signingConfig hasReleaseSigning ? signingConfigs.release : signingConfigs.sideload
         }
     }
 

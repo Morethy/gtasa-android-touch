@@ -14,6 +14,7 @@ import android.content.pm.PackageInfo;
 import android.content.pm.PackageManager;
 import android.graphics.Color;
 import android.graphics.drawable.GradientDrawable;
+import android.graphics.drawable.StateListDrawable;
 import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
@@ -29,6 +30,7 @@ import android.view.WindowManager;
 import android.widget.ArrayAdapter;
 import android.widget.Button;
 import android.widget.EditText;
+import android.widget.FrameLayout;
 import android.widget.LinearLayout;
 import android.widget.ListView;
 import android.widget.ScrollView;
@@ -79,7 +81,12 @@ public class GateActivity extends Activity {
     private Switch controlsSwitch;
     private Switch soundSwitch;
     private Switch invertXSwitch, invertYSwitch;
-    private SliderRow scaleRow, opacityRow, lookRow;
+    private SliderRow lookRow;
+
+    private FrameLayout rootFrame;
+    private TouchLayoutEditorView layoutEditor;
+    private LinearLayout editorToolbar;
+    private Button undoButton, redoButton, propsButton;
 
     private final List<int[]> resolutions = new ArrayList<int[]>();
     private final List<String> resolutionLabels = new ArrayList<String>();
@@ -107,7 +114,10 @@ public class GateActivity extends Activity {
         super.onCreate(savedInstanceState);
         getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
         prefs = getSharedPreferences(LauncherSettings.PREFS, MODE_PRIVATE);
-        setContentView(buildUi());
+        rootFrame = new FrameLayout(this);
+        rootFrame.addView(buildUi(), new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+        setContentView(rootFrame);
         autoDetectGameFolder();
         updateStatus();
     }
@@ -122,7 +132,18 @@ public class GateActivity extends Activity {
     protected void onPause() {
         super.onPause();
         saveSettings();
+        if (layoutEditor != null)
+            layoutEditor.layout().save(prefs);
         dismissDialog();
+    }
+
+    @Override
+    public void onBackPressed() {
+        if (layoutEditor != null) {
+            saveLayoutAndClose();
+            return;
+        }
+        super.onBackPressed();
     }
 
     // ---- the launcher's screen -------------------------------------------
@@ -425,11 +446,7 @@ public class GateActivity extends Activity {
         controlsSwitch.setChecked(prefs.getBoolean(LauncherSettings.KEY_CONTROLS, true));
         addRow(root, "On-screen controls", controlsSwitch, false);
 
-        scaleRow = addSlider(root, "Button size", 70, 140,
-                prefs.getInt(LauncherSettings.KEY_CONTROL_SCALE, 100));
-        opacityRow = addSlider(root, "Opacity", 20, 100,
-                prefs.getInt(LauncherSettings.KEY_CONTROL_OPACITY, 55));
-        lookRow = addSlider(root, "Camera sensitivity", 30, 250,
+        lookRow = addSlider(root, "Screen touch sensitivity", 30, 250,
                 prefs.getInt(LauncherSettings.KEY_LOOK_SENSITIVITY, 100));
 
         invertXSwitch = new Switch(this);
@@ -439,6 +456,36 @@ public class GateActivity extends Activity {
         invertYSwitch = new Switch(this);
         invertYSwitch.setChecked(prefs.getBoolean(LauncherSettings.KEY_LOOK_INVERT_Y, false));
         addRow(root, "Invert camera up/down", invertYSwitch, false);
+
+        Button editLayout = new Button(this);
+        editLayout.setText("Edit layout");
+        editLayout.setTextSize(15);
+        editLayout.setTypeface(editLayout.getTypeface(), android.graphics.Typeface.BOLD);
+        editLayout.setAllCaps(false);
+        editLayout.setTextColor(0xFFF0C15A);
+        GradientDrawable editBackground = new GradientDrawable();
+        editBackground.setColor(0xFF171D1E);
+        editBackground.setCornerRadius(dp(6));
+        editBackground.setStroke(dp(1), 0x66F0C15A);
+        editLayout.setBackground(editBackground);
+        editLayout.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                showLayoutEditor();
+            }
+        });
+        LinearLayout.LayoutParams editParams = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, dp(48));
+        editParams.topMargin = dp(8);
+        root.addView(editLayout, editParams);
+
+        TextView layoutNote = text(
+                "Open the layout editor to drag, resize, fade or hide each control, "
+                        + "and to add the D-pad for menus and conversations. The saved layout "
+                        + "is used by the game the next time it starts.",
+                12, 0xFF7D878D, false);
+        layoutNote.setPadding(0, dp(4), 0, dp(4));
+        root.addView(layoutNote);
 
         // community
         addSection(root, "COMMUNITY");
@@ -502,11 +549,12 @@ public class GateActivity extends Activity {
 
         TextView footer = text(
                 "CONTROLS\n"
-                        + "Left thumb moves. Drag anywhere on the right half to turn the camera. "
+                        + "Left thumb moves. Drag anywhere else to turn the camera. "
                         + "Cross fires or accelerates, Square sprints or brakes, Triangle jumps or "
                         + "pulls the handbrake, Circle enters or exits. L1/L2 and R1/R2 are the "
-                        + "shoulders, Start pauses, Select changes the camera. The D-pad answers "
-                        + "conversations (right = yes, left = no) and navigates menus by touch. "
+                        + "shoulders, Start pauses, Select changes the camera. The joystick also "
+                        + "navigates menus and answers conversations (right = yes, left = no). "
+                        + "Move buttons with Edit layout; the optional D-pad can be added there. "
                         + "A paired controller works too.",
                 12, 0xFF7F8A8F, false);
         footer.setPadding(0, dp(14), 0, 0);
@@ -677,6 +725,311 @@ public class GateActivity extends Activity {
         return Math.round(value * getResources().getDisplayMetrics().density);
     }
 
+    // ---- touch layout editor ---------------------------------------------
+
+    private void showLayoutEditor() {
+        if (layoutEditor != null)
+            return;
+        saveSettings();
+        final TouchLayoutEditorView editor =
+                new TouchLayoutEditorView(this, TouchLayout.load(prefs));
+        layoutEditor = editor;
+        editor.setListener(new TouchLayoutEditorView.Listener() {
+            @Override
+            public void onEditorChanged() {
+                updateEditorButtons();
+            }
+        });
+        rootFrame.addView(editor, new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+
+        editorToolbar = new LinearLayout(this);
+        editorToolbar.setOrientation(LinearLayout.HORIZONTAL);
+        editorToolbar.setGravity(Gravity.CENTER_VERTICAL);
+        editorToolbar.setPadding(dp(4), dp(4), dp(4), dp(4));
+        GradientDrawable toolbarBackground = new GradientDrawable();
+        toolbarBackground.setColor(0xF20D0F10);
+        toolbarBackground.setStroke(dp(1), 0x24FFFFFF);
+        editorToolbar.setBackground(toolbarBackground);
+
+        undoButton = editorButton("Undo", new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                editor.undo();
+            }
+        });
+        redoButton = editorButton("Redo", new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                editor.redo();
+            }
+        });
+        final Button gridButton = editorButton("Grid on", null);
+        gridButton.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                boolean enabled = !editor.isSnapEnabled();
+                editor.setSnap(enabled);
+                gridButton.setText(enabled ? "Grid on" : "Grid off");
+            }
+        });
+        propsButton = editorButton("Props", new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                showPropsDialog();
+            }
+        });
+        Button addButton = editorButton("+ Add", new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                showAddDialog();
+            }
+        });
+        Button saveButton = editorButton("Save", new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                saveLayoutAndClose();
+            }
+        });
+        saveButton.setTextColor(0xFFF0C15A);
+
+        addToolbarButton(editorToolbar, undoButton);
+        addToolbarButton(editorToolbar, redoButton);
+        addToolbarButton(editorToolbar, gridButton);
+        addToolbarButton(editorToolbar, propsButton);
+        addToolbarButton(editorToolbar, addButton);
+        addToolbarButton(editorToolbar, saveButton);
+
+        FrameLayout.LayoutParams toolbarParams = new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, dp(44));
+        toolbarParams.gravity = Gravity.TOP;
+        rootFrame.addView(editorToolbar, toolbarParams);
+        updateEditorButtons();
+        editor.requestFocus();
+    }
+
+    private Button editorButton(String label, View.OnClickListener listener) {
+        Button button = new Button(this);
+        button.setText(label);
+        button.setTextSize(11);
+        button.setAllCaps(false);
+        button.setTextColor(0xFFE8ECEE);
+        button.setMinWidth(0);
+        button.setMinimumWidth(0);
+        button.setMinHeight(0);
+        button.setMinimumHeight(0);
+        button.setPadding(dp(2), 0, dp(2), 0);
+        StateListDrawable background = new StateListDrawable();
+        background.addState(new int[]{-android.R.attr.state_enabled},
+                flatButton(0xFF141719, 0x1AFFFFFF));
+        background.addState(new int[]{android.R.attr.state_pressed},
+                flatButton(0xFF2A3033, 0x66FFFFFF));
+        background.addState(new int[]{}, flatButton(0x1FFFFFFF, 0x33FFFFFF));
+        button.setBackground(background);
+        button.setOnClickListener(listener);
+        return button;
+    }
+
+    private GradientDrawable flatButton(int fill, int stroke) {
+        GradientDrawable background = new GradientDrawable();
+        background.setColor(fill);
+        background.setCornerRadius(dp(3));
+        background.setStroke(dp(1), stroke);
+        return background;
+    }
+
+    private void addToolbarButton(LinearLayout bar, Button button) {
+        LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(0,
+                ViewGroup.LayoutParams.MATCH_PARENT, 1f);
+        params.setMargins(dp(2), 0, dp(2), 0);
+        bar.addView(button, params);
+    }
+
+    private void updateEditorButtons() {
+        if (layoutEditor == null)
+            return;
+        if (undoButton != null)
+            undoButton.setEnabled(layoutEditor.canUndo());
+        if (redoButton != null)
+            redoButton.setEnabled(layoutEditor.canRedo());
+        if (propsButton != null)
+            propsButton.setEnabled(layoutEditor.hasSelection());
+    }
+
+    private void saveLayoutAndClose() {
+        if (layoutEditor == null)
+            return;
+        layoutEditor.layout().save(prefs);
+        closeLayoutEditor();
+        Toast.makeText(this, "Touch layout saved", Toast.LENGTH_SHORT).show();
+    }
+
+    private void closeLayoutEditor() {
+        if (layoutEditor == null)
+            return;
+        if (editorToolbar != null)
+            rootFrame.removeView(editorToolbar);
+        rootFrame.removeView(layoutEditor);
+        layoutEditor = null;
+        editorToolbar = null;
+        undoButton = null;
+        redoButton = null;
+        propsButton = null;
+    }
+
+    private void showAddDialog() {
+        if (layoutEditor == null)
+            return;
+        final List<String> ids = new ArrayList<String>();
+        final List<String> labels = new ArrayList<String>();
+        for (String id : TouchLayoutEditorView.ALL_IDS) {
+            if (layoutEditor.layout().find(id) != null)
+                continue;
+            TouchLayout.Item item = TouchLayout.defaultItem(id);
+            if (item == null)
+                continue;
+            ids.add(id);
+            labels.add(item.isStick() ? "Joystick" : item.label);
+        }
+        if (ids.isEmpty()) {
+            Toast.makeText(this, "Every control is already on the layout", Toast.LENGTH_SHORT).show();
+            return;
+        }
+        new AlertDialog.Builder(this)
+                .setTitle("Add control")
+                .setItems(labels.toArray(new String[0]), new DialogInterface.OnClickListener() {
+                    @Override
+                    public void onClick(DialogInterface dialog, int which) {
+                        if (layoutEditor != null && layoutEditor.addItem(ids.get(which)))
+                            updateEditorButtons();
+                    }
+                })
+                .setNegativeButton("Cancel", null)
+                .show();
+    }
+
+    private void showPropsDialog() {
+        if (layoutEditor == null)
+            return;
+        final TouchLayout.Item item = layoutEditor.selectedItem();
+        if (item == null) {
+            Toast.makeText(this, "Select a control first", Toast.LENGTH_SHORT).show();
+            return;
+        }
+
+        LinearLayout content = new LinearLayout(this);
+        content.setOrientation(LinearLayout.VERTICAL);
+        content.setPadding(dp(20), dp(8), dp(20), dp(4));
+
+        final TextView opacityLabel = text("Opacity  " + Math.round(item.opacity * 100f) + "%",
+                13, 0xFFE8ECEE, false);
+        content.addView(opacityLabel);
+        SeekBar opacityBar = new SeekBar(this);
+        opacityBar.setMax(90);
+        opacityBar.setProgress(Math.max(0, Math.round(item.opacity * 100f) - 10));
+        opacityBar.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
+            @Override
+            public void onProgressChanged(SeekBar seekBar, int progress, boolean fromUser) {
+                opacityLabel.setText("Opacity  " + (progress + 10) + "%");
+            }
+
+            @Override
+            public void onStartTrackingTouch(SeekBar seekBar) {
+            }
+
+            @Override
+            public void onStopTrackingTouch(SeekBar seekBar) {
+            }
+        });
+        content.addView(opacityBar);
+
+        final boolean stick = item.isStick();
+        final TextView widthLabel = text(stick
+                        ? "Size  " + Math.round(item.w * 100f) + "%"
+                        : "Width  " + Math.round(item.w * 100f) + "%",
+                13, 0xFFE8ECEE, false);
+        content.addView(widthLabel);
+        SeekBar widthBar = new SeekBar(this);
+        widthBar.setMax(56);
+        widthBar.setProgress(Math.max(0, Math.round(item.w * 100f) - 4));
+        final SeekBar heightBar = new SeekBar(this);
+        heightBar.setMax(56);
+        heightBar.setProgress(Math.max(0, Math.round(item.h * 100f) - 4));
+        widthBar.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
+            @Override
+            public void onProgressChanged(SeekBar seekBar, int progress, boolean fromUser) {
+                if (stick)
+                    widthLabel.setText("Size  " + (progress + 4) + "%");
+                else
+                    widthLabel.setText("Width  " + (progress + 4) + "%");
+            }
+
+            @Override
+            public void onStartTrackingTouch(SeekBar seekBar) {
+            }
+
+            @Override
+            public void onStopTrackingTouch(SeekBar seekBar) {
+            }
+        });
+        content.addView(widthBar);
+
+        final TextView heightLabel = text("Height  " + Math.round(item.h * 100f) + "%",
+                13, 0xFFE8ECEE, false);
+        if (!stick) {
+            content.addView(heightLabel);
+            heightBar.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
+                @Override
+                public void onProgressChanged(SeekBar seekBar, int progress, boolean fromUser) {
+                    heightLabel.setText("Height  " + (progress + 4) + "%");
+                }
+
+                @Override
+                public void onStartTrackingTouch(SeekBar seekBar) {
+                }
+
+                @Override
+                public void onStopTrackingTouch(SeekBar seekBar) {
+                }
+            });
+            content.addView(heightBar);
+        }
+
+        LinearLayout visibleRow = new LinearLayout(this);
+        visibleRow.setOrientation(LinearLayout.HORIZONTAL);
+        visibleRow.setGravity(Gravity.CENTER_VERTICAL);
+        TextView visibleLabel = text("Visible", 13, 0xFFE8ECEE, false);
+        final Switch visibleSwitch = new Switch(this);
+        visibleSwitch.setChecked(item.visible);
+        visibleRow.addView(visibleLabel, new LinearLayout.LayoutParams(0,
+                ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        visibleRow.addView(visibleSwitch);
+        content.addView(visibleRow);
+
+        new AlertDialog.Builder(this)
+                .setTitle(item.label)
+                .setView(content)
+                .setPositiveButton("Apply", new DialogInterface.OnClickListener() {
+                    @Override
+                    public void onClick(DialogInterface dialog, int which) {
+                        int width = widthBar.getProgress() + 4;
+                        int height = stick ? width : heightBar.getProgress() + 4;
+                        layoutEditor.updateSelected(opacityBar.getProgress() + 10,
+                                width, height, visibleSwitch.isChecked());
+                        updateEditorButtons();
+                    }
+                })
+                .setNeutralButton("Remove", new DialogInterface.OnClickListener() {
+                    @Override
+                    public void onClick(DialogInterface dialog, int which) {
+                        layoutEditor.removeSelected();
+                        updateEditorButtons();
+                    }
+                })
+                .setNegativeButton("Cancel", null)
+                .show();
+    }
+
     // ---- game files and access -------------------------------------------
 
     private File currentDir() {
@@ -741,8 +1094,6 @@ public class GateActivity extends Activity {
                 .putBoolean(LauncherSettings.KEY_FPS, fpsSwitch.isChecked())
                 .putBoolean(LauncherSettings.KEY_CONTROLS, controlsSwitch.isChecked())
                 .putBoolean(LauncherSettings.KEY_AUDIO, soundSwitch.isChecked())
-                .putInt(LauncherSettings.KEY_CONTROL_SCALE, scaleRow.get())
-                .putInt(LauncherSettings.KEY_CONTROL_OPACITY, opacityRow.get())
                 .putInt(LauncherSettings.KEY_LOOK_SENSITIVITY, lookRow.get())
                 .putBoolean(LauncherSettings.KEY_LOOK_INVERT_X, invertXSwitch.isChecked())
                 .putBoolean(LauncherSettings.KEY_LOOK_INVERT_Y, invertYSwitch.isChecked())

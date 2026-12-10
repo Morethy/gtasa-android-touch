@@ -52,9 +52,7 @@ public class GameActivity extends SDLActivity {
 
         SharedPreferences prefs = getSharedPreferences(LauncherSettings.PREFS, MODE_PRIVATE);
         if (mLayout != null && prefs.getBoolean(LauncherSettings.KEY_CONTROLS, true)) {
-            controls = new TouchControlsView(this,
-                    prefs.getInt(LauncherSettings.KEY_CONTROL_SCALE, 100) / 100f,
-                    prefs.getInt(LauncherSettings.KEY_CONTROL_OPACITY, 55) / 100f,
+            controls = new TouchControlsView(this, TouchLayout.load(prefs),
                     prefs.getInt(LauncherSettings.KEY_LOOK_SENSITIVITY, 100) / 100f,
                     prefs.getBoolean(LauncherSettings.KEY_LOOK_INVERT_X, false),
                     prefs.getBoolean(LauncherSettings.KEY_LOOK_INVERT_Y, false));
