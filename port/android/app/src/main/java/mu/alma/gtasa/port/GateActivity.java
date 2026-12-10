@@ -458,7 +458,7 @@ public class GateActivity extends Activity {
         addRow(root, "Invert camera up/down", invertYSwitch, false);
 
         Button editLayout = new Button(this);
-        editLayout.setText("Edit layout");
+        editLayout.setText("Edit Layout");
         editLayout.setTextSize(15);
         editLayout.setTypeface(editLayout.getTypeface(), android.graphics.Typeface.BOLD);
         editLayout.setAllCaps(false);
@@ -481,8 +481,8 @@ public class GateActivity extends Activity {
 
         TextView layoutNote = text(
                 "Open the layout editor to drag, resize, fade or hide each control, "
-                        + "and to add the D-pad for menus and conversations. The saved layout "
-                        + "is used by the game the next time it starts.",
+                        + "and to add the optional D-pad. The saved layout is used by the game "
+                        + "the next time it starts.",
                 12, 0xFF7D878D, false);
         layoutNote.setPadding(0, dp(4), 0, dp(4));
         root.addView(layoutNote);
@@ -554,7 +554,7 @@ public class GateActivity extends Activity {
                         + "pulls the handbrake, Circle enters or exits. L1/L2 and R1/R2 are the "
                         + "shoulders, Start pauses, Select changes the camera. The joystick also "
                         + "navigates menus and answers conversations (right = yes, left = no). "
-                        + "Move buttons with Edit layout; the optional D-pad can be added there. "
+                        + "Move buttons with Edit Layout; the optional D-pad can be added there. "
                         + "A paired controller works too.",
                 12, 0xFF7F8A8F, false);
         footer.setPadding(0, dp(14), 0, 0);

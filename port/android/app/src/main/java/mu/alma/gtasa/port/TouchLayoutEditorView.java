@@ -2,7 +2,6 @@ package mu.alma.gtasa.port;
 
 import android.content.Context;
 import android.graphics.Canvas;
-import android.graphics.Color;
 import android.graphics.Paint;
 import android.graphics.RectF;
 import android.graphics.Typeface;
@@ -273,6 +272,7 @@ final class TouchLayoutEditorView extends View {
                 downX = x;
                 downY = y;
                 if (hasSelection()) {
+                    selectedRect.set(TouchRenderer.rect(selectedItem(), getWidth(), getHeight()));
                     int hitHandle = handleAt(selectedRect, x, y);
                     if (hitHandle >= 0) {
                         gestureItem = selectedItem();

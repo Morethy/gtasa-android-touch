@@ -112,10 +112,10 @@ public class TouchControlsView extends View implements Runnable {
         return null;
     }
 
-    private static float hitDistance(Control control, RectF bounds, float x, float y) {
-        float unit = Math.max(1f, Math.min(bounds.width(), bounds.height()));
-        float halfW = Math.max(1f, (bounds.right - bounds.left) * 0.5f + unit * 0.010f);
-        float halfH = Math.max(1f, (bounds.bottom - bounds.top) * 0.5f + unit * 0.010f);
+    private static float hitDistance(RectF bounds, float x, float y) {
+        float slop = Math.max(2f, Math.min(bounds.width(), bounds.height()) * 0.10f);
+        float halfW = Math.max(1f, bounds.width() * 0.5f + slop);
+        float halfH = Math.max(1f, bounds.height() * 0.5f + slop);
         return Math.max(Math.abs(x - bounds.centerX()) / halfW,
                 Math.abs(y - bounds.centerY()) / halfH);
     }
@@ -258,7 +258,7 @@ public class TouchControlsView extends View implements Runnable {
             if (!control.item.visible || control.item.isStick())
                 continue;
             RectF rect = TouchRenderer.rect(control.item, width, height);
-            float distance = hitDistance(control, rect, x, y);
+            float distance = hitDistance(rect, x, y);
             if (distance <= 1f && distance < best) {
                 hit = control;
                 best = distance;
@@ -357,11 +357,6 @@ public class TouchControlsView extends View implements Runnable {
                 control.pointerId = -1;
                 control.pressed = false;
             }
-        }
-        if (stickPointer != -1) {
-            Control stick = controlForStick();
-            if (stick != null)
-                stick.pressed = false;
         }
         if (stickPointer != -1 && event.findPointerIndex(stickPointer) == -1)
             releaseStick();

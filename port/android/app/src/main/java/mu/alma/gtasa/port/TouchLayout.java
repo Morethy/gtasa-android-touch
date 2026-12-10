@@ -164,27 +164,27 @@ final class TouchLayout {
         layout.add(new Item("joystick", "MOVE", null, TYPE_STICK, -1, -1, 0, false,
                 0.170f, 0.730f, 0.300f, 0.300f));
 
-        layout.add(button("l1", "L1", null, 9, -1, 0, false, 0.075f, 0.170f, 0.100f, 0.070f));
-        layout.add(button("l2", "L2", null, -1, 4, 0, false, 0.075f, 0.255f, 0.100f, 0.070f));
-        layout.add(button("r1", "R1", null, 10, -1, 0, false, 0.925f, 0.170f, 0.100f, 0.070f));
-        layout.add(button("r2", "R2", null, -1, 5, 0, false, 0.925f, 0.255f, 0.100f, 0.070f));
+        layout.add(button("l1", "L1", null, 9, -1, 0, false, 0.075f, 0.190f, 0.100f, 0.070f));
+        layout.add(button("l2", "L2", null, -1, 4, 0, false, 0.075f, 0.275f, 0.100f, 0.070f));
+        layout.add(button("r1", "R1", null, 10, -1, 0, false, 0.925f, 0.190f, 0.100f, 0.070f));
+        layout.add(button("r2", "R2", null, -1, 5, 0, false, 0.925f, 0.275f, 0.100f, 0.070f));
 
         layout.add(button("select", "SELECT", null, 4, -1, 0, false,
-                0.455f, 0.155f, 0.110f, 0.060f));
+                0.455f, 0.180f, 0.110f, 0.060f));
         layout.add(button("start", "START", "PAUSE", 6, -1, KeyEvent.KEYCODE_ESCAPE, true,
-                0.545f, 0.155f, 0.110f, 0.060f));
+                0.545f, 0.180f, 0.110f, 0.060f));
 
         layout.add(button("l3", "L3", null, 7, -1, 0, false, 0.315f, 0.625f, 0.090f, 0.065f));
         layout.add(button("r3", "R3", null, 8, -1, 0, false, 0.700f, 0.900f, 0.090f, 0.065f));
 
         layout.add(button("triangle", "TRIANGLE", null, 3, -1, 0, false,
-                0.900f, 0.700f, 0.125f, 0.090f));
+                0.875f, 0.700f, 0.125f, 0.090f));
         layout.add(button("circle", "CIRCLE", "BACK", 1, -1, KeyEvent.KEYCODE_ESCAPE, false,
-                0.955f, 0.790f, 0.125f, 0.090f));
+                0.930f, 0.790f, 0.125f, 0.090f));
         layout.add(button("cross", "CROSS", "OK", 0, -1, KeyEvent.KEYCODE_ENTER, false,
-                0.900f, 0.880f, 0.125f, 0.090f));
+                0.875f, 0.880f, 0.125f, 0.090f));
         layout.add(button("square", "SQUARE", null, 2, -1, 0, false,
-                0.845f, 0.790f, 0.125f, 0.090f));
+                0.820f, 0.790f, 0.125f, 0.090f));
         return layout;
     }
 
