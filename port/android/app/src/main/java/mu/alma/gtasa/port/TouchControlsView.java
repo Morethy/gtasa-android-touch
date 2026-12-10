@@ -53,6 +53,7 @@ public class TouchControlsView extends View implements Runnable {
     private final List<Control> controls = new ArrayList<Control>();
     private final TouchRenderer renderer = new TouchRenderer();
     private final RectF bounds = new RectF();
+    private final RectF stickBounds = new RectF();
     private final Paint hintPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
 
     private final float lookSensitivity;
@@ -140,6 +141,12 @@ public class TouchControlsView extends View implements Runnable {
             knobX = stickX;
             knobY = stickY;
         }
+        updateStickBounds();
+    }
+
+    private void updateStickBounds() {
+        stickBounds.set(stickX - stickRadius, stickY - stickRadius,
+                stickX + stickRadius, stickY + stickRadius);
     }
 
     @Override
@@ -166,7 +173,7 @@ public class TouchControlsView extends View implements Runnable {
                 continue;
             RectF rect = TouchRenderer.rect(item, width, height);
             if (item.isStick()) {
-                renderer.drawStick(canvas, rect, item.opacity, knobX, knobY, control.pressed);
+                renderer.drawStick(canvas, stickBounds, item.opacity, knobX, knobY, control.pressed);
             } else {
                 renderer.draw(canvas, item, rect, control.pressed, 1f);
                 if (frontend && mapScreen && item.padButton == PAD_B) {
@@ -285,6 +292,7 @@ public class TouchControlsView extends View implements Runnable {
                 stickOriginY = stickY;
                 knobX = stickX;
                 knobY = stickY;
+                updateStickBounds();
                 stick.pressed = true;
                 for (int d = 0; d < 4; d++)
                     setMenuDirection(d, false);
@@ -375,6 +383,7 @@ public class TouchControlsView extends View implements Runnable {
         stickY = stickHomeY;
         knobX = stickX;
         knobY = stickY;
+        updateStickBounds();
         Control stick = controlForStick();
         if (stick != null)
             stick.pressed = false;
