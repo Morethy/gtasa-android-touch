@@ -125,7 +125,7 @@ public class GameActivity extends SDLActivity {
     }
 
     private void setupMultiplayer(SharedPreferences prefs) {
-        if (mLayout == null || !prefs.getBoolean(LauncherSettings.KEY_MULTIPLAYER, false))
+        if (mLayout == null)
             return;
 
         String host = prefs.getString(LauncherSettings.KEY_SERVER_HOST,

@@ -63,7 +63,7 @@ import java.util.concurrent.Executors;
  * The launcher. It checks the player's own game files and storage access, and
  * offers the settings the game cannot show before it starts: the game folder,
  * the resolution, fullscreen, the graphics driver and the on-screen controls.
- * PLAY writes those settings to launcher.conf and starts SDLActivity.
+ * JOIN SERVER writes those settings to launcher.conf and starts SDLActivity.
  */
 public class GateActivity extends Activity {
 
@@ -86,7 +86,6 @@ public class GateActivity extends Activity {
     private EditText serverHostField;
     private EditText serverPortField;
     private EditText playerNameField;
-    private Switch multiplayerSwitch;
     private TextView serverStatus;
     private Button testServerButton;
     private boolean serverTestRunning;
@@ -321,9 +320,9 @@ public class GateActivity extends Activity {
 
         addSection(root, "MULTIPLAYER");
         TextView serverNote = text(
-                "Test a server before starting the game. The check performs the SA-MP "
-                        + "handshake, authentication and join, then disconnects. Join server on "
-                        + "launch starts the session with the game; for now it carries chat only.",
+                "JOIN SERVER connects straight to this server: no single-player, no story. "
+                        + "The check performs the SA-MP handshake, authentication and join, "
+                        + "then disconnects, leaving the game untouched.",
                 12, 0xFF7D878D, false);
         serverNote.setPadding(0, 0, 0, dp(6));
         root.addView(serverNote);
@@ -359,10 +358,6 @@ public class GateActivity extends Activity {
         playerNameField.setTextColor(0xFFE8ECEE);
         playerNameField.setHintTextColor(0xFF6B747A);
         root.addView(playerNameField, matchWrap());
-
-        multiplayerSwitch = new Switch(this);
-        multiplayerSwitch.setChecked(prefs.getBoolean(LauncherSettings.KEY_MULTIPLAYER, false));
-        addRow(root, "Join server on launch", multiplayerSwitch, false);
 
         testServerButton = new Button(this);
         testServerButton.setText("Test server join");
@@ -627,7 +622,7 @@ public class GateActivity extends Activity {
 
         // play
         Button play = new Button(this);
-        play.setText("PLAY");
+        play.setText("JOIN SERVER");
         play.setTextSize(20);
         play.setTypeface(play.getTypeface(), android.graphics.Typeface.BOLD);
         play.setLetterSpacing(0.18f);
@@ -1169,6 +1164,25 @@ public class GateActivity extends Activity {
     }
 
     private void startGame() {
+        String host = serverHostField.getText().toString().trim();
+        int port = parseServerPort();
+        String name = playerNameField.getText().toString().trim();
+        if (host.isEmpty()) {
+            showServerStatus("Enter a server address or IP.", 0xFFFF9B9B);
+            serverHostField.requestFocus();
+            return;
+        }
+        if (port < 0) {
+            showServerStatus("Enter a port from 1 to 65535.", 0xFFFF9B9B);
+            serverPortField.requestFocus();
+            return;
+        }
+        if (name.isEmpty()) {
+            showServerStatus("Enter a player name.", 0xFFFF9B9B);
+            playerNameField.requestFocus();
+            return;
+        }
+
         saveSettings();
         File dir = currentDir();
         if (!hasStorageAccess()) {
@@ -1181,6 +1195,7 @@ public class GateActivity extends Activity {
         }
         if (!writeLauncherConf(dir))
             return;
+        showServerStatus("Joining " + host + ":" + port + " as " + name + "...", 0xFFA7B0B4);
         startActivity(new Intent(this, GameActivity.class));
     }
 
@@ -1208,7 +1223,7 @@ public class GateActivity extends Activity {
                 .putInt(LauncherSettings.KEY_SERVER_PORT, port)
                 .putString(LauncherSettings.KEY_PLAYER_NAME,
                         playerNameField.getText().toString().trim())
-                .putBoolean(LauncherSettings.KEY_MULTIPLAYER, multiplayerSwitch.isChecked())
+                .putBoolean(LauncherSettings.KEY_MULTIPLAYER, true)
                 .apply();
     }
 
@@ -1315,6 +1330,7 @@ public class GateActivity extends Activity {
         out.append("renderer=").append(LauncherSettings.RENDERER).append('\n');
         out.append("audio=").append(soundSwitch.isChecked() ? "on" : "off").append('\n');
         out.append("shadows=").append(selectedShadows()).append('\n');
+        out.append("mode=multiplayer\n");
         try {
             FileWriter writer = new FileWriter(new File(getFilesDir(), "launcher.conf"));
             writer.write(out.toString());

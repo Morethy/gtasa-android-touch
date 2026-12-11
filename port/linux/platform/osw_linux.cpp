@@ -27,7 +27,6 @@
 #include "Core/Pools.h"
 #include "Peds/copped.h"
 #include "Peds/population.h"
-#include "Renderer/Streaming.h"
 #endif
 
 #include <execinfo.h>
@@ -57,7 +56,10 @@
 #include "Core/Main.h"
 #include "Core/player.h"
 #include "Peds/PlayerPed.h"
+#include "Peds/PedIntelligence.h"
+#include "Task/TaskPlayer.h"
 #include "FrontEnd/Frontend.h"
+#include "FrontEnd/hud.h"
 #include "FrontEnd/Radar.h"
 #include "Core/dma.h"
 #include "FrontEnd/loadingscreen.h"
@@ -74,6 +76,7 @@
 #include "Audio/AudioEngine.h"
 #include "Audio/PC/GameAudioEvents.h"
 #include "Renderer/PostEffects.h"
+#include "Renderer/Streaming.h"
 
 // ---- osw.cpp's globals that other units read (osw.h, win.h) ----
 
@@ -1882,6 +1885,74 @@ static int frameRate;
 
 extern "C" int PortFrameRate(void) { return __atomic_load_n(&frameRate, __ATOMIC_RELAXED); }
 
+// The launcher's direct-join mode (launcher.conf's mode=multiplayer, main.c's GTASA_PORT_MP):
+// no legal screens, no movies, no front end, and no story scripts (CGame::Initialise). The
+// player is made here instead, because the script that normally calls SetupPlayerPed is off.
+extern "C" int PortMultiplayerMode(void)
+{
+    const char *value = getenv("GTASA_PORT_MP");
+    return value && value[0] && strcmp(value, "0") != 0;
+}
+
+static void StartMultiplayerPlayer()
+{
+    if (FindPlayerPed(0))
+        return;
+
+    // A safe stock-map spot until the server's class spawn arrives: Grove Street, outside
+    // Sweet's house. The network thread's spawn teleports the player when RPC 128 does.
+    const CVector spawn(2490.0f, -1663.0f, 13.0f);
+
+    if (!CStreaming::HasModelLoaded(0)) {
+        CStreaming::RequestSpecialModel(0, "player",
+                                        STRFLAG_DONTDELETE | STRFLAG_FORCE_LOAD | STRFLAG_PRIORITY_LOAD);
+        CStreaming::LoadAllRequestedModels(true);
+    }
+    if (!CStreaming::HasModelLoaded(0)) {
+        fprintf(stderr, "multiplayer: player model 0 did not load\n");
+        return;
+    }
+
+    CPlayerPed::SetupPlayerPed(0);
+    CPlayerPed *ped = FindPlayerPed(0);
+    if (!ped) {
+        fprintf(stderr, "multiplayer: SetupPlayerPed failed\n");
+        return;
+    }
+
+    ped->SetCharCreatedBy(MISSION_CHAR);
+    CWorld::PlayerInFocus = 0;
+    ped->Teleport(spawn, false);
+    ped->SetHeading(0.0f);
+    ped->m_nHealth = 100.0f;
+    ped->m_nArmour = 0.0f;
+    ped->SetPlayerCanBeDamaged(true);
+    ped->SetWantedLevel(0);
+    ped->SetPedState(PED_IDLE);
+
+    CWorld::Players[0].PlayerState = CPlayerInfo::PLAYERSTATE_PLAYING;
+    CWorld::Players[0].Score = 0;
+    CWorld::Players[0].DisplayScore = 0;
+
+    CPad::GetPad(0)->DisablePlayerControls = 0;
+    CHud::m_Wants_To_Draw_Hud = true;
+    CHud::m_LastDisplayScore = 0;
+    CHud::m_DisplayScoreState = CHud::ZONE_FORCE_ON;
+    CHud::m_WantedState = CHud::ZONE_OFF;
+    CHud::m_WeaponState = CHud::ZONE_OFF;
+    CHud::bScriptDontDisplayRadar = false;
+
+    ped->GetPedIntelligence()->AddTaskDefault(new CTaskSimplePlayerOnFoot(), false);
+    TheCamera.SetCameraDirectlyBehindForFollowPed_CamOnAString();
+    CStreaming::LoadScene(spawn);
+
+    // No front end ran, so do its new-game fade: black now, then in over two seconds.
+    TheCamera.SetFadeColour(0, 0, 0);
+    TheCamera.Fade(0.0f, CCamera::FADE_OUT);
+    TheCamera.ProcessFade();
+    TheCamera.Fade(2.0f, CCamera::FADE_IN);
+}
+
 #if defined(__ANDROID__)
 extern "C" void PortMultiplayerFrame(void);
 
@@ -1961,15 +2032,19 @@ extern "C" int PortSampApplySpawn(float x, float y, float z, float heading_radia
         return 0;
     if (!isfinite(x) || !isfinite(y) || !isfinite(z) || !isfinite(heading_radians))
         return 0;
-
     CPlayerPed *ped = FindPlayerPed(0);
     if (!ped)
         return 0;
+    // open.mp sends 0,0,0 when the server has no class; keep the fallback spawn, but
+    // mark the spawn handled so on-foot sync still starts.
+    if (x * x + y * y < 1.0f || z < -100.0f || z > 1000.0f)
+        return 1;
 
     ped->Teleport(CVector(x, y, z), false);
     ped->SetHeading(heading_radians);
     ped->m_nHealth = 100.0f;
     ped->m_nArmour = 0.0f;
+    CStreaming::LoadScene(CVector(x, y, z));
     return 1;
 }
 
@@ -2199,6 +2274,7 @@ int main(int argc, char **argv)
 #endif
 {
     bool8 firstRun = true;
+    const bool multiplayer = PortMultiplayerMode() != 0;
     RwV2d pos;
     uint32 lastState = ~0u;
     bool trace = getenv("GTASA_PORT_TRACE") != NULL;
@@ -2403,6 +2479,10 @@ int main(int argc, char **argv)
 #endif
             switch (gGameState) {
             case GS_START_UP:
+                if (multiplayer) {
+                    gGameState = GS_INIT_ONCE;
+                    break;
+                }
                 CLoadingScreen::LoadSplashes(true, false);
                 CLoadingScreen::Init(true, true);
                 CLoadingScreen::DoPCTitleFadeIn();
@@ -2481,11 +2561,12 @@ int main(int argc, char **argv)
                 ReleaseVideoPlayer();
 
                 CLoadingScreen::Init(true, false);
-                CLoadingScreen::DoPCTitleFadeIn();
+                if (!multiplayer)
+                    CLoadingScreen::DoPCTitleFadeIn();
                 if (!CGame::InitialiseEssentialsAfterRW())
                     RsGlobal.quit = TRUE;
                 CGame::InitialiseCoreDataAfterRW();
-                gGameState = GS_INIT_FRONTEND;
+                gGameState = multiplayer ? GS_INIT_PLAYING_GAME : GS_INIT_FRONTEND;
                 break;
             case GS_INIT_FRONTEND:
                 FrontEndMenuManager.m_field33 = true;
@@ -2519,6 +2600,8 @@ int main(int argc, char **argv)
             case GS_INIT_PLAYING_GAME:
                 AudioEngine.StartLoadingTune();
                 InitialiseGame();
+                if (multiplayer)
+                    StartMultiplayerPlayer();
                 gGameState = GS_PLAYING_GAME;
                 FrontEndMenuManager.m_MainMenu = false;
                 AudioEngine.InitialisePostLoading();

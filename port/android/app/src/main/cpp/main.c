@@ -30,7 +30,7 @@
 /* Bumped with build.gradle's versionName: the launcher shows the same string, so a
  * report can tell a new build from an old one at a glance. */
 #ifndef PORT_VERSION
-#define PORT_VERSION "1.1.2-touch"
+#define PORT_VERSION "1.1.4-touch"
 #endif
 
 /* The folder the player copies the PC game into (GateActivity checks it too). */
@@ -298,6 +298,7 @@ static void read_launcher_conf(const char *internal, char *game_dir, size_t game
     unsetenv("GTASA_RENDERER");
     unsetenv("GTASA_PORT_AUDIO");
     unsetenv("GTASA_PORT_SHADOWS");
+    unsetenv("GTASA_PORT_MP");
 
     snprintf(path, sizeof(path), "%s/launcher.conf", internal);
     file = fopen(path, "r");
@@ -334,6 +335,8 @@ static void read_launcher_conf(const char *internal, char *game_dir, size_t game
             setenv("GTASA_PORT_AUDIO", "off", 1);
         else if (!strcmp(key, "shadows") && *value)
             setenv("GTASA_PORT_SHADOWS", value, 1);
+        else if (!strcmp(key, "mode") && !strcmp(value, "multiplayer"))
+            setenv("GTASA_PORT_MP", "1", 1);
     }
     fclose(file);
 }

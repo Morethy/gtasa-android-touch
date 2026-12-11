@@ -16,6 +16,7 @@
 
 #if defined(GTA_PORT)
 extern "C" void PortMissionTick(void);  // port/linux/platform/mission_tools.cpp
+extern "C" int PortMultiplayerMode(void);  // port/linux/platform/osw_linux.cpp
 #if defined(__ANDROID__)
 extern "C" void PortRadarTick(void);  // port/linux/platform/osw_linux.cpp (the minimap tap)
 #endif
@@ -227,10 +228,16 @@ bool CGame::Initialise(const char *pDatFile)
 
     InitUnknownRenderingSubsystem();
 
+#if defined(GTA_PORT)
+    LoadingScreen("Loading the Game", PortMultiplayerMode() ? "Join server" : "Start script", NULL);
+    if (!PortMultiplayerMode())
+#else
     LoadingScreen("Loading the Game", "Start script", NULL);
-
-    CTheScripts::StartTestScript();
-    CTheScripts::Process();
+#endif
+    {
+        CTheScripts::StartTestScript();
+        CTheScripts::Process();
+    }
 
     TheCamera.Process();
 
@@ -363,8 +370,13 @@ void CGame::ReInitGameObjectVariables()
 #endif
         CCranes::InitCranes();
 
-        CTheScripts::StartTestScript();
-        CTheScripts::Process();
+#if defined(GTA_PORT)
+        if (!PortMultiplayerMode())
+#endif
+        {
+            CTheScripts::StartTestScript();
+            CTheScripts::Process();
+        }
 
         TheCamera.Process();
         CTrain::InitTrains();

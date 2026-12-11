@@ -162,6 +162,7 @@ bool Session::start(const std::string& host, uint16_t port, const std::string& n
         remote_players_.clear();
     }
 
+    push_event("system:Joining " + host + ":" + std::to_string(port) + " as " + name + ".");
     running_ = true;
     active_ = true;
     try {
@@ -409,6 +410,8 @@ void Session::run(std::string host, uint16_t port, std::string name) {
             if (!init_received) {
                 init_received = true;
                 set_status("joined:" + std::to_string(player_id));
+                push_event("system:Joined server as player " +
+                           std::to_string(player_id) + ".");
                 if (!class_sent) {
                     const std::vector<uint8_t> body{0, 0};
                     if (!send_rpc(128, body, 16))
@@ -606,6 +609,7 @@ void Session::run(std::string host, uint16_t port, std::string name) {
                                 token = read_u32(packet.payload.data() + 9);
                                 accepted = true;
                                 accept_time = now;
+                                push_event("system:Connected. Authenticating...");
 
                                 if (!incoming_sent) {
                                     std::vector<uint8_t> incoming{kNewIncomingConnection};
