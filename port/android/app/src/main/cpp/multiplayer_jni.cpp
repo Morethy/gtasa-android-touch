@@ -47,6 +47,19 @@ extern "C" void PortMultiplayerFrame() {
         PortLogInfo("mpjni", "session active, applying spawn and sync");
     }
 
+    samp::SpawnInfo spawn;
+    if (session.pending_spawn_info(spawn)) {
+        PortLogInfo("mpjni", "pending spawn skin=%d pos=%.2f %.2f %.2f heading=%.3f", spawn.skin,
+                    spawn.position[0], spawn.position[1], spawn.position[2], spawn.rotation);
+        if (PortSampApplySpawn(spawn.position[0], spawn.position[1], spawn.position[2],
+                               spawn.rotation, spawn.skin, spawn.weapons, spawn.ammo)) {
+            session.mark_spawn_applied();
+            PortLogInfo("mpjni", "pending spawn marked applied");
+        } else {
+            PortLogWarn("mpjni", "pending spawn not applied yet");
+        }
+    }
+
     if (has_pending_world && PortSampApplyWorldState(&pending_world)) {
         PortLogInfo("mpjni", "deferred world update fields=0x%x applied",
                     (unsigned)pending_world.fields);
@@ -77,19 +90,6 @@ extern "C" void PortMultiplayerFrame() {
         }
         PortLogInfo("mpjni", "world update fields=0x%x applied=%d skin=%d interior=%d",
                     (unsigned)update.fields, applied, update.skin, update.interior);
-    }
-
-    samp::SpawnInfo spawn;
-    if (session.pending_spawn_info(spawn)) {
-        PortLogInfo("mpjni", "pending spawn skin=%d pos=%.2f %.2f %.2f heading=%.3f", spawn.skin,
-                    spawn.position[0], spawn.position[1], spawn.position[2], spawn.rotation);
-        if (PortSampApplySpawn(spawn.position[0], spawn.position[1], spawn.position[2],
-                               spawn.rotation, spawn.skin, spawn.weapons, spawn.ammo)) {
-            session.mark_spawn_applied();
-            PortLogInfo("mpjni", "pending spawn marked applied");
-        } else {
-            PortLogWarn("mpjni", "pending spawn not applied yet");
-        }
     }
 
     float snapshot[12];

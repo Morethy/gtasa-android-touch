@@ -116,6 +116,7 @@ private:
     void run(std::string host, uint16_t port, std::string name);
     void set_status(const std::string& status);
     void push_event(const std::string& event);
+    bool queue_spawn_locked(const SpawnInfo& spawn);
 
     std::thread thread_;
     std::atomic<bool> running_{false};
@@ -137,6 +138,7 @@ private:
     int wanted_ = 0;
     bool spawn_pending_ = false;
     std::atomic<bool> spawn_applied_{false};
+    uint64_t spawn_applied_at_ms_ = 0;
     std::map<uint16_t, RemotePlayer> remote_players_;
 };
 

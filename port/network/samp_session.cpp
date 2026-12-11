@@ -39,6 +39,16 @@ uint64_t steady_ms() {
             .count());
 }
 
+bool SpawnMatches(const SpawnInfo& left, const SpawnInfo& right) {
+    if (left.skin != right.skin || std::fabs(left.rotation - right.rotation) > 0.01f)
+        return false;
+    for (int index = 0; index < 3; ++index) {
+        if (std::fabs(left.position[index] - right.position[index]) > 0.01f)
+            return false;
+    }
+    return true;
+}
+
 float percent_from_nibble(uint8_t value) {
     if (value == 0x0F)
         return 100.0f;
@@ -297,11 +307,26 @@ bool Session::take_world_update(WorldUpdate& update) {
     return true;
 }
 
+bool Session::queue_spawn_locked(const SpawnInfo& spawn) {
+    const uint64_t now = steady_ms();
+    if (spawn_applied_ && spawn_applied_at_ms_ != 0 && now - spawn_applied_at_ms_ < 3000 &&
+        SpawnMatches(spawn_info_, spawn)) {
+        PortLogInfo("samp", "duplicate spawn ignored (applied %llu ms ago)",
+                    static_cast<unsigned long long>(now - spawn_applied_at_ms_));
+        return false;
+    }
+    spawn_info_ = spawn;
+    spawn_pending_ = true;
+    spawn_applied_ = false;
+    return true;
+}
+
 void Session::mark_spawn_applied() {
     std::lock_guard<std::mutex> lock(mutex_);
     PortLogInfo("samp", "spawn marked applied");
     spawn_pending_ = false;
     spawn_applied_ = true;
+    spawn_applied_at_ms_ = steady_ms();
 }
 
 std::vector<RemotePlayer> Session::remote_players() const {
@@ -593,12 +618,11 @@ void Session::run(std::string host, uint16_t port, std::string name) {
                 spawn.rotation = rotation;
                 {
                     std::lock_guard<std::mutex> lock(mutex_);
-                    spawn_info_ = spawn;
-                    spawn_pending_ = true;
-                    spawn_applied_ = false;
-                    world_.skin = spawn.skin;
-                    world_.fields |= kWorldSkin;
-                    world_dirty_ = true;
+                    if (queue_spawn_locked(spawn)) {
+                        world_.skin = spawn.skin;
+                        world_.fields |= kWorldSkin;
+                        world_dirty_ = true;
+                    }
                 }
                 local_skin_ = spawn.skin;
                 PortLogInfo("samp", "spawn pending: skin=%d pos=%.2f %.2f %.2f rot=%.2f",
@@ -692,12 +716,11 @@ void Session::run(std::string host, uint16_t port, std::string name) {
                 spawn.rotation = rotation;
                 {
                     std::lock_guard<std::mutex> lock(mutex_);
-                    spawn_info_ = spawn;
-                    spawn_pending_ = true;
-                    spawn_applied_ = false;
-                    world_.skin = spawn.skin;
-                    world_.fields |= kWorldSkin;
-                    world_dirty_ = true;
+                    if (queue_spawn_locked(spawn)) {
+                        world_.skin = spawn.skin;
+                        world_.fields |= kWorldSkin;
+                        world_dirty_ = true;
+                    }
                 }
                 local_skin_ = spawn.skin;
             }
