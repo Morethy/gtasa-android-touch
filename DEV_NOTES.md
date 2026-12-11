@@ -18,11 +18,12 @@ Last updated: 2026-12-11
 
 - Repo: `/root/gtasa-touch-controls` (GitHub `Morethy/gtasa-android-touch`).
 - Branch: `samp-server-ci`.
-- Working tree: `1.1.6`, `versionCode 29`, `PORT_VERSION "1.1.6-touch"` (camera crash fix + join-denial logging).
-- Delivered APK: `/sdcard/GTA-SA-Port-1.1.6-touch.apk`.
-  - SHA-256: `0c9b75af8be24394005656a92ebb68d8d3c18ffe485cdd3397bee8db96157e67`
-  - CI run `48760088562`; protocol test run `48760059219`; signed APK verification passed locally.
-  - Verified the APK contains `1.1.6-touch`, `server denied connection: reason=...`, and the `libsampnet` join logging.
+- Working tree: `1.1.7`, `versionCode 30`, `PORT_VERSION "1.1.7-touch"` (camera crash fix + join-denial logging).
+- Delivered APK: `/sdcard/GTA-SA-Port-1.1.7-touch.apk`.
+  - SHA-256: `943dc1a3fd71f78419c6035aef89aad3efef0d8304c10a139340b8d24e0d85dc`
+  - CI run `48763352226`; protocol test run `48763325224`; signed APK verification passed locally.
+  - Verified the APK contains `1.1.7-touch` and `server denied connection: reason=...` in both `libmain` and `libsampnet`.
+- Superseded 1.1.6 build (CI `48760088562`): the first RPC 130 implementation could overwrite the denial status with `cannot send ack` after `finish()` closed the socket. 1.1.7 returns from the session loop as soon as the denial closes it.
 - Previous 1.1.5 diagnostic APK: `/sdcard/GTA-SA-Port-1.1.5-touch.apk`.
   - SHA-256: `bb084aa67e917956fed48620d10aab62eb2ac661b6e73096b0dffbdaa4c607d7`
   - CI run `48754400153`; signed APK verification passed in CI.
@@ -109,15 +110,15 @@ Last updated: 2026-12-11
   - `server closed the connection (packet id=32)`
 - open.mp sends RPC 130 only when `OnPeerConnect` returns a non-success result: one byte is the `NewConnectionResult` reason (`1` version mismatch, `2` bad name, `3` bad mod, `4` no player slot).
 - Therefore packet 32 is the server completing a deliberate denial, not an independent transport timeout or activity restart.
-- 1.1.6 decodes and logs the reason in both `samp_session` and the launcher `samp_client`, and logs the join token/challenge (`protocol=4057`).
-- To identify the exact reason, run `TEST SERVER` or `JOIN SERVER` with 1.1.6 and read the new `server denied connection: reason=N (...)` line.
+- 1.1.7 decodes and logs the reason in both `samp_session` and the launcher `samp_client`, and logs the join token/challenge (`protocol=4057`).
+- To identify the exact reason, run `TEST SERVER` or `JOIN SERVER` with 1.1.7 and read the new `server denied connection: reason=N (...)` line.
 
 ### Confirmed: game session reports “server closed”
 
 - User sees the game leave after a few seconds with `server closed`.
 - The 1.1.5 log proves the server deliberately denied the join with RPC 130 (reason byte still to be decoded), then sent packet 32.
 - This is separate from the startup crash: the session thread received the denial while `InitialiseGame()` was crashing on the null player.
-- The Python probe reaches RPC 139 against the same server, so the server is not universally closing SA-MP joins; compare the 1.1.6 denial reason with the probe.
+- The Python probe reaches RPC 139 against the same server, so the server is not universally closing SA-MP joins; compare the 1.1.7 denial reason with the probe.
 
 ### Dead ends / ruled out
 
@@ -144,25 +145,25 @@ Last updated: 2026-12-11
 - Diagnostic logging implemented and delivered as 1.1.5: shared logger, crash-handler symbolization/registers/unwind, startup and state checkpoints, packet-level network logs, JNI/Java lifecycle logs; version bumped to `1.1.5` / `versionCode 28`.
 - First CI run of 1.1.5 failed: `osw_linux.cpp` is built as `gnu++98`, so the new `std::chrono`/lambda timing did not compile; replaced with `clock_gettime(CLOCK_MONOTONIC)` helpers. Second run (`48754400153`) succeeded.
 - `port/network/CMakeLists.txt`, the Android CMake and the CI test build carry the `port/` include path for `debug_log.h`.
-- 1.1.6 built: CI run `48760088562` succeeded; protocol test `48760059219` succeeded; APK delivered and signature-verified locally.
-- 1.1.6 changes:
+- 1.1.7 built: CI run `48763352226` succeeded; protocol test `48763325224` succeeded; APK delivered and signature-verified locally.
+- 1.1.7 changes:
   - `src/Game/Core/Game.cpp`: skip `TheCamera.Process()` in MP in `CGame::Initialise` and `CGame::ReInitGameObjectVariables`, fixing the null-player crash.
-  - `samp_session.cpp`: handle RPC 130, log the denial reason and join token/challenge.
+  - `samp_session.cpp`: handle RPC 130, log the denial reason and join token/challenge; return from the session loop immediately after `finish()` closes the socket, so the denial status is not replaced by `cannot send ack`.
   - `samp_client.cpp`: remove the separate 5 s post-join cutoff (use the full 30 s timeout), handle RPC 130, log the join token/challenge.
-  - Version `1.1.6` / `versionCode 29`.
+  - Version `1.1.7` / `versionCode 30`.
 
 ## 5. Current Status & Next Steps
 
 ### Status
 
 - 1.1.5 diagnostic logging is delivered and the returned `port.log` proved two things: the startup crash is a null-player camera update, and the server denies the join with RPC 130 before packet 32.
-- 1.1.6 is built, signed, verified and copied to `/sdcard/GTA-SA-Port-1.1.6-touch.apk`; awaiting a device run.
-- Game-session denial reason is still unknown until the 1.1.6 log; possible reasons are version mismatch, bad name, or no player slot.
+- 1.1.7 is built, signed, verified and copied to `/sdcard/GTA-SA-Port-1.1.7-touch.apk`; awaiting a device run.
+- Game-session denial reason is still unknown until the 1.1.7 log; possible reasons are version mismatch, bad name, or no player slot.
 - Launcher join test no longer has the 5 s post-join cutoff; it waits up to the caller's 30 s and reports RPC 130 reasons.
 
-### Log capture steps (1.1.6)
+### Log capture steps (1.1.7)
 
-1. Install `GTA-SA-Port-1.1.6-touch.apk` from CI.
+1. Install `GTA-SA-Port-1.1.7-touch.apk`.
 2. Clear the old log: `: > /sdcard/GTASA.z2p/port.log` (or delete `port.log` in the game folder).
 3. Optional device-side logcat clear: `adb logcat -c` (if adb is available).
 4. Launch the app, use `TEST SERVER`, then `JOIN SERVER`, and let it crash or show `server closed`.
@@ -171,7 +172,7 @@ Last updated: 2026-12-11
 
 ### Immediate next actions
 
-1. Install/update to `/sdcard/GTA-SA-Port-1.1.6-touch.apk`.
+1. Install/update to `/sdcard/GTA-SA-Port-1.1.7-touch.apk`.
 2. Clear `port.log`, run `TEST SERVER`: it now logs the RPC 130 denial reason without starting the game.
 3. Run `JOIN SERVER` to confirm the startup crash is gone and collect the new `port.log`.
 4. Use the denial reason:
