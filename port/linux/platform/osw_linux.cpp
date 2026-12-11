@@ -1906,7 +1906,7 @@ extern "C" int PortLocalPlayerSnapshot(float *out)
     out[8] = sinf(half);
     out[9] = cosf(half);
     out[10] = ped->GetHealth();
-    out[11] = ped->GetArmour();
+    out[11] = ped->m_nArmour;
     return 1;
 }
 #endif
