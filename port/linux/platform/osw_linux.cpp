@@ -25,6 +25,7 @@
 #include "samp_game_bridge.h"
 #include "Core/ModelIds.h"
 #include "Core/Pools.h"
+#include "ModelInfo/ModelInfo.h"
 #include "Peds/copped.h"
 #include "Peds/population.h"
 #endif
@@ -2064,16 +2065,59 @@ struct RemotePedSlot
 
 RemotePedSlot remotePedSlots[kMaxRemotePeds];
 int localSkin = 0;
+int localSpecialSkin = -1;
+
+struct SpecialPedSkin
+{
+    int skin;
+    const char *model;
+};
+
+const SpecialPedSkin kSpecialPedSkins[] = {
+    {1, "truth"},   {2, "maccer"}, {3, "andre"},  {4, "bbthin"}, {5, "bb"},
+    {6, "emmet"},   {8, "janitor"}, {42, "jethro"}, {65, "kendl"}, {86, "ryder3"},
+    {119, "sindaco"}, {149, "smokev"}, {208, "suzie"}, {273, "tbone"}, {289, "zero"},
+};
+
+const int kNumSpecialPedSkins = sizeof(kSpecialPedSkins) / sizeof(kSpecialPedSkins[0]);
+const int kLocalSpecialSlot = 0;
+
+const char *FindSpecialPedModelName(int skin)
+{
+    for (int index = 0; index < kNumSpecialPedSkins; ++index) {
+        if (kSpecialPedSkins[index].skin == skin)
+            return kSpecialPedSkins[index].model;
+    }
+    return NULL;
+}
 
 bool EnsurePedModelLoaded(int model)
 {
     if (model < 0 || model > 311)
+        return false;
+    CBaseModelInfo *modelInfo = CModelInfo::GetModelInfo(model);
+    if (!modelInfo || modelInfo->GetModelType() != MI_TYPE_PED)
         return false;
     if (CStreaming::HasModelLoaded(model))
         return true;
     CStreaming::RequestModel((uint32)model, STRFLAG_FORCE_LOAD | STRFLAG_DONTDELETE);
     CStreaming::LoadAllRequestedModels(false);
     return CStreaming::HasModelLoaded(model);
+}
+
+bool EnsureLocalSpecialSkinLoaded(int skin, const char *modelName)
+{
+    if (localSpecialSkin == skin && CStreaming::HasSpecialCharLoaded(kLocalSpecialSlot))
+        return true;
+    CStreaming::RequestSpecialChar(kLocalSpecialSlot, modelName,
+                                   STRFLAG_DONTDELETE | STRFLAG_FORCE_LOAD |
+                                       STRFLAG_PRIORITY_LOAD);
+    CStreaming::LoadAllRequestedModels(true);
+    if (!CStreaming::HasSpecialCharLoaded(kLocalSpecialSlot))
+        return false;
+    localSpecialSkin = skin;
+    localSkin = -1;
+    return true;
 }
 
 bool ApplyLocalSkin(CPlayerPed *ped, int skin)
@@ -2101,14 +2145,29 @@ bool ApplyLocalSkin(CPlayerPed *ped, int skin)
         }
         return true;
     }
-    if (!EnsurePedModelLoaded(skin)) {
-        PortLogWarn("game", "local skin: model %d not loaded", skin);
-        return false;
+
+    int model = skin;
+    const char *specialModel = FindSpecialPedModelName(skin);
+    if (specialModel) {
+        if (EnsureLocalSpecialSkinLoaded(skin, specialModel)) {
+            model = MODEL_SPECIAL01 + kLocalSpecialSlot;
+        } else {
+            PortLogWarn("game", "local skin: special model %s for skin %d not loaded", specialModel, skin);
+            specialModel = NULL;
+        }
     }
-    if (localSkin != skin) {
-        ped->SetModelIndex((uint32)skin);
-        localSkin = skin;
-        PortLogInfo("game", "local skin: model %d applied", skin);
+    if (!specialModel && !EnsurePedModelLoaded(model)) {
+        PortLogWarn("game", "local skin: model %d not loaded, using %d", model, (int)MODEL_MALE01);
+        model = MODEL_MALE01;
+        if (!EnsurePedModelLoaded(model)) {
+            PortLogWarn("game", "local skin: fallback model %d not loaded", model);
+            return false;
+        }
+    }
+    if (localSkin != model) {
+        ped->SetModelIndex((uint32)model);
+        localSkin = model;
+        PortLogInfo("game", "local skin: model %d applied for skin %d", model, skin);
     }
     CWorld::Players[0].DeletePlayerSkin();
     return true;
