@@ -808,6 +808,8 @@ void Session::run(std::string host, uint16_t port, std::string name) {
                                     finish("cannot send RPC");
                                     return;
                                 }
+                                if (!running_)
+                                    return;
                             } else if (packet_id == 207) {
                                 RemotePlayer remote;
                                 if (parse_remote_player(packet.payload, player_id, remote)) {
