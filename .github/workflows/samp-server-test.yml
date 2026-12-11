@@ -103,8 +103,10 @@ jobs:
 
       - name: Run join probe
         run: |
+          set -o pipefail
           SAMPRakNet=/tmp/openmp-src/lib/RakNet/SAMPRakNet.cpp \
-            timeout 90 python3 tools/samp_probe.py 127.0.0.1 7777
+            timeout 90 python3 tools/samp_probe.py 127.0.0.1 7777 \
+            2>&1 | tee .cache/openmp-server/join-probe.log
 
       - name: Network trace
         if: always()

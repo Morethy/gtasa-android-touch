@@ -398,11 +398,15 @@ def main():
                 reader.u8()
                 rpc_id = reader.u8()
                 body_bits = compressed_u32(reader)
-                if reader.pos % 8:
-                    reader.pos += 8 - (reader.pos % 8)
-                body = reader.bytes((body_bits + 7) // 8)
-                print("rpc", rpc_id, body_bits, body[:80].hex())
                 seen_rpc = True
+                body = bytearray((body_bits + 7) // 8)
+                try:
+                    for index in range(body_bits):
+                        if reader.bit():
+                            body[index // 8] |= 1 << (7 - (index % 8))
+                except EOFError:
+                    pass
+                print("rpc", rpc_id, body_bits, bytes(body[:80]).hex())
                 if rpc_id in (128, 139):
                     print("JOIN_OK", rpc_id)
                     return 0
