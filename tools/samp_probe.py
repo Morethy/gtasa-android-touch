@@ -13,7 +13,7 @@ AUTH_URL = os.environ.get(
 )
 
 
-def load_auth():
+def load_samp_raknet():
     src = os.environ.get("SAMPRakNet")
     paths = [
         Path(src) if src else None,
@@ -28,13 +28,48 @@ def load_auth():
     if text is None:
         with urllib.request.urlopen(AUTH_URL, timeout=30) as response:
             text = response.read().decode()
+    return text
+
+
+def load_auth():
+    text = load_samp_raknet()
     pairs = re.findall(r'\{\s*"([0-9A-F]+)"\s*,\s*"([0-9A-F]+)"\s*\}', text)
     if len(pairs) != 256:
         raise SystemExit("expected 256 auth pairs, got %d" % len(pairs))
     return dict(pairs)
 
 
+def load_encryption_table():
+    text = load_samp_raknet()
+    match = re.search(r"key\[256\]\s*=\s*\{(.*?)\};", text, re.S)
+    if not match:
+        raise SystemExit("expected 256-byte SAMPRakNet key table")
+    key = [int(value, 16) for value in re.findall(r"0x([0-9A-Fa-f]{2})", match.group(1))]
+    if len(key) != 256 or len(set(key)) != 256:
+        raise SystemExit("invalid SAMPRakNet key table")
+    encryption = [0] * 256
+    for encrypted, plain in enumerate(key):
+        encryption[plain] = encrypted
+    return bytes(encryption)
+
+
 AUTH = load_auth()
+SAMP_ENCRYPTION = load_encryption_table()
+
+
+def encrypt_datagram(data, port):
+    checksum = 0
+    for byte in data:
+        checksum ^= byte & 0xAA
+    mask = (port ^ 0xCC) & 0xFF
+    output = bytearray(len(data) + 1)
+    output[0] = checksum
+    for index, byte in enumerate(data):
+        value = SAMP_ENCRYPTION[byte]
+        if index & 1:
+            value ^= mask
+        output[index + 1] = value
+    return bytes(output)
 
 
 class BitWriter:
@@ -213,7 +248,26 @@ def parse_datagram(data, ack_out):
     return acks, packets
 
 
+def raw_open(host, port):
+    sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+    sock.settimeout(2)
+    for packet in (bytes([24, 0, 0]), bytes([24, 0x69, 0x69])):
+        encoded = encrypt_datagram(packet, port)
+        sock.sendto(encoded, (host, port))
+        try:
+            data, _ = sock.recvfrom(4096)
+            print(packet.hex(), encoded.hex(), data.hex())
+        except socket.timeout:
+            print(packet.hex(), encoded.hex(), "timed out")
+    return 0
+
+
 def main():
+    if len(sys.argv) > 1 and sys.argv[1] == "--raw-open":
+        return raw_open(
+            sys.argv[2] if len(sys.argv) > 2 else "127.0.0.1",
+            int(sys.argv[3]) if len(sys.argv) > 3 else 7777,
+        )
     host = sys.argv[1] if len(sys.argv) > 1 else "127.0.0.1"
     port = int(sys.argv[2]) if len(sys.argv) > 2 else 7777
     sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
@@ -233,7 +287,7 @@ def main():
     deadline = time.time() + 30
 
     def send(data):
-        sock.send(data)
+        sock.send(encrypt_datagram(data, port))
 
     def send_reliable(payload):
         nonlocal message_number

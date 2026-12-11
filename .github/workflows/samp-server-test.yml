@@ -98,18 +98,8 @@ jobs:
 
       - name: Raw open request
         run: |
-          python3 - <<'PY'
-          import socket
-          for host in ("127.0.0.1", "0.0.0.0"):
-              s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
-              s.settimeout(2)
-              for packet in (bytes([24, 0, 0]), bytes([24, 0x69, 0x69])):
-                  s.sendto(packet, (host, 7777))
-                  try:
-                      print(host, packet.hex(), s.recvfrom(2048))
-                  except Exception as error:
-                      print(host, packet.hex(), error)
-          PY
+          SAMPRakNet=/tmp/openmp-src/lib/RakNet/SAMPRakNet.cpp \
+            python3 tools/samp_probe.py --raw-open 127.0.0.1 7777
 
       - name: Run join probe
         run: |
