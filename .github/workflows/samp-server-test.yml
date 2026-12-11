@@ -94,6 +94,20 @@ jobs:
             https://github.com/openmultiplayer/open.mp /tmp/openmp-src
           git -C /tmp/openmp-src submodule update --init --depth 1 lib/RakNet
 
+      - name: Raw open request
+        run: |
+          python3 - <<'PY'
+          import socket
+          s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+          s.settimeout(2)
+          for packet in (bytes([24, 0, 0]), bytes([24, 0x69, 0x69])):
+              s.sendto(packet, ("127.0.0.1", 7777))
+              try:
+                  print(packet.hex(), s.recvfrom(2048))
+              except Exception as error:
+                  print(packet.hex(), error)
+          PY
+
       - name: Run join probe
         run: |
           SAMPRakNet=/tmp/openmp-src/lib/RakNet/SAMPRakNet.cpp \

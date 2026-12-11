@@ -248,7 +248,9 @@ def main():
             if join_sent and join_time and time.time() - join_time > 5:
                 break
             continue
+        print("raw", len(data), data[:64].hex())
         if len(data) == 2 and data[0] == 25:
+            print("open_reply")
             open_reply = True
             if not request_sent:
                 send_reliable(bytes([11]))
@@ -257,6 +259,7 @@ def main():
         if len(data) == 3 and data[0] == 26:
             cookie = data[1] | (data[2] << 8)
             xored = cookie ^ 0x6969
+            print("cookie", hex(cookie), "retry", hex(xored))
             send(bytes([24, xored & 0xFF, (xored >> 8) & 0xFF]))
             continue
         acks, packets = parse_datagram(data, pending_acks)
