@@ -20,6 +20,7 @@ import android.os.Build;
 import android.os.Bundle;
 import android.os.Environment;
 import android.provider.Settings;
+import android.text.InputFilter;
 import android.text.InputType;
 import android.util.DisplayMetrics;
 import android.view.Display;
@@ -55,6 +56,8 @@ import java.util.Comparator;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Set;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
 
 /**
  * The launcher. It checks the player's own game files and storage access, and
@@ -69,10 +72,23 @@ public class GateActivity extends Activity {
     private static final int REQUEST_ADD_MUSIC = 3;
     private static final String DISCORD_URL = "https://discord.gg/q7F2nTwqey";
 
+    static {
+        System.loadLibrary("sampnet");
+    }
+
+    private static native String nativeTestServer(String host, int port, String name);
+
     private SharedPreferences prefs;
+    private ExecutorService serverExecutor;
 
     private TextView status;
     private EditText dirField;
+    private EditText serverHostField;
+    private EditText serverPortField;
+    private EditText playerNameField;
+    private TextView serverStatus;
+    private Button testServerButton;
+    private boolean serverTestRunning;
     private Spinner resolutionSpinner;
     private Spinner rendererSpinner;
     private Spinner shadowsSpinner;
@@ -114,6 +130,7 @@ public class GateActivity extends Activity {
         super.onCreate(savedInstanceState);
         getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
         prefs = getSharedPreferences(LauncherSettings.PREFS, MODE_PRIVATE);
+        serverExecutor = Executors.newSingleThreadExecutor();
         rootFrame = new FrameLayout(this);
         rootFrame.addView(buildUi(), new FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
@@ -135,6 +152,13 @@ public class GateActivity extends Activity {
         if (layoutEditor != null)
             layoutEditor.layout().save(prefs);
         dismissDialog();
+    }
+
+    @Override
+    protected void onDestroy() {
+        if (serverExecutor != null)
+            serverExecutor.shutdownNow();
+        super.onDestroy();
     }
 
     @Override
@@ -293,6 +317,79 @@ public class GateActivity extends Activity {
                 12, 0xFF7D878D, false);
         folderNote.setPadding(0, dp(2), 0, dp(4));
         root.addView(folderNote);
+
+        addSection(root, "MULTIPLAYER");
+        TextView serverNote = text(
+                "Test a server before starting the game. The check performs the SA-MP "
+                        + "handshake, authentication and join, then disconnects. It does not "
+                        + "start the game yet.",
+                12, 0xFF7D878D, false);
+        serverNote.setPadding(0, 0, 0, dp(6));
+        root.addView(serverNote);
+
+        serverHostField = new EditText(this);
+        serverHostField.setSingleLine(true);
+        serverHostField.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_URI);
+        serverHostField.setHint("Server address or IP");
+        serverHostField.setText(prefs.getString(LauncherSettings.KEY_SERVER_HOST,
+                LauncherSettings.DEFAULT_SERVER_HOST));
+        serverHostField.setTextColor(0xFFE8ECEE);
+        serverHostField.setHintTextColor(0xFF6B747A);
+        root.addView(serverHostField, matchWrap());
+
+        serverPortField = new EditText(this);
+        serverPortField.setSingleLine(true);
+        serverPortField.setInputType(InputType.TYPE_CLASS_NUMBER);
+        serverPortField.setFilters(new InputFilter[]{new InputFilter.LengthFilter(5)});
+        serverPortField.setHint("Port");
+        serverPortField.setText(String.valueOf(prefs.getInt(LauncherSettings.KEY_SERVER_PORT,
+                LauncherSettings.DEFAULT_SERVER_PORT)));
+        serverPortField.setTextColor(0xFFE8ECEE);
+        serverPortField.setHintTextColor(0xFF6B747A);
+        root.addView(serverPortField, matchWrap());
+
+        playerNameField = new EditText(this);
+        playerNameField.setSingleLine(true);
+        playerNameField.setInputType(InputType.TYPE_CLASS_TEXT);
+        playerNameField.setFilters(new InputFilter[]{new InputFilter.LengthFilter(24)});
+        playerNameField.setHint("Player name");
+        playerNameField.setText(prefs.getString(LauncherSettings.KEY_PLAYER_NAME,
+                LauncherSettings.DEFAULT_PLAYER_NAME));
+        playerNameField.setTextColor(0xFFE8ECEE);
+        playerNameField.setHintTextColor(0xFF6B747A);
+        root.addView(playerNameField, matchWrap());
+
+        testServerButton = new Button(this);
+        testServerButton.setText("Test server join");
+        testServerButton.setTextSize(15);
+        testServerButton.setTypeface(testServerButton.getTypeface(),
+                android.graphics.Typeface.BOLD);
+        testServerButton.setAllCaps(false);
+        testServerButton.setTextColor(0xFFF0C15A);
+        GradientDrawable testServerBackground = new GradientDrawable();
+        testServerBackground.setColor(0xFF171D1E);
+        testServerBackground.setCornerRadius(dp(6));
+        testServerBackground.setStroke(dp(1), 0x66F0C15A);
+        testServerButton.setBackground(testServerBackground);
+        testServerButton.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                testServer();
+            }
+        });
+        LinearLayout.LayoutParams testServerParams = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, dp(48));
+        testServerParams.topMargin = dp(8);
+        root.addView(testServerButton, testServerParams);
+
+        serverStatus = text("Not tested.", 13, 0xFFA7B0B4, false);
+        serverStatus.setPadding(dp(16), dp(13), dp(16), dp(13));
+        GradientDrawable serverStatusBackground = new GradientDrawable();
+        serverStatusBackground.setColor(0xFF131A1B);
+        serverStatusBackground.setCornerRadius(dp(8));
+        serverStatusBackground.setStroke(dp(1), 0x33F0C15A);
+        serverStatus.setBackground(serverStatusBackground);
+        root.addView(serverStatus, matchWrap());
 
         // save files: the game reads and writes them in <game folder>/user, where a file manager can reach them
         addSection(root, "SAVE FILES");
@@ -1086,6 +1183,9 @@ public class GateActivity extends Activity {
         if (prefs == null || dirField == null)
             return;
         int[] size = selectedResolution();
+        int port = parseServerPort();
+        if (port < 0)
+            port = LauncherSettings.DEFAULT_SERVER_PORT;
         prefs.edit()
                 .putString(LauncherSettings.KEY_DIR, dirField.getText().toString().trim())
                 .putString(LauncherSettings.KEY_RESOLUTION, size[0] + "x" + size[1])
@@ -1098,7 +1198,80 @@ public class GateActivity extends Activity {
                 .putBoolean(LauncherSettings.KEY_LOOK_INVERT_X, invertXSwitch.isChecked())
                 .putBoolean(LauncherSettings.KEY_LOOK_INVERT_Y, invertYSwitch.isChecked())
                 .putString(LauncherSettings.KEY_SHADOWS, selectedShadows())
+                .putString(LauncherSettings.KEY_SERVER_HOST,
+                        serverHostField.getText().toString().trim())
+                .putInt(LauncherSettings.KEY_SERVER_PORT, port)
+                .putString(LauncherSettings.KEY_PLAYER_NAME,
+                        playerNameField.getText().toString().trim())
                 .apply();
+    }
+
+    private int parseServerPort() {
+        try {
+            int port = Integer.parseInt(serverPortField.getText().toString().trim());
+            return port >= 1 && port <= 65535 ? port : -1;
+        } catch (NumberFormatException ignored) {
+            return -1;
+        }
+    }
+
+    private void testServer() {
+        if (serverTestRunning)
+            return;
+        final String host = serverHostField.getText().toString().trim();
+        final int port = parseServerPort();
+        final String name = playerNameField.getText().toString().trim();
+        if (host.isEmpty()) {
+            showServerStatus("Enter a server address or IP.", 0xFFFF9B9B);
+            return;
+        }
+        if (port < 0) {
+            showServerStatus("Enter a port from 1 to 65535.", 0xFFFF9B9B);
+            return;
+        }
+        if (name.isEmpty()) {
+            showServerStatus("Enter a player name.", 0xFFFF9B9B);
+            return;
+        }
+
+        saveSettings();
+        serverTestRunning = true;
+        testServerButton.setEnabled(false);
+        showServerStatus("Contacting " + host + ":" + port + "...", 0xFFA7B0B4);
+        serverExecutor.execute(new Runnable() {
+            @Override
+            public void run() {
+                final String result = nativeTestServer(host, port, name);
+                runOnUiThread(new Runnable() {
+                    @Override
+                    public void run() {
+                        serverTestRunning = false;
+                        if (isFinishing())
+                            return;
+                        testServerButton.setEnabled(true);
+                        if (result != null && result.startsWith("JOIN_OK ")) {
+                            String payload = result.substring(8);
+                            int space = payload.indexOf(' ');
+                            String player = space >= 0 ? payload.substring(0, space) : payload;
+                            showServerStatus("Join accepted as player " + player + ".",
+                                    0xFF9BE59B);
+                        } else {
+                            String reason = result != null && result.startsWith("JOIN_FAILED ")
+                                    ? result.substring(12)
+                                    : (result == null ? "No response." : result);
+                            showServerStatus("Could not join. " + reason, 0xFFFF9B9B);
+                        }
+                    }
+                });
+            }
+        });
+    }
+
+    private void showServerStatus(String message, int color) {
+        if (serverStatus == null)
+            return;
+        serverStatus.setText(message);
+        serverStatus.setTextColor(color);
     }
 
     private int[] selectedResolution() {

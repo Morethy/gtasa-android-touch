@@ -6,6 +6,7 @@ on:
     branches: [main]
     paths:
       - 'port/android/**'
+      - 'port/network/**'
       - 'port/linux/**'
       - 'src/**'
       - 'thirdparty/**'
@@ -132,6 +133,7 @@ jobs:
           with zipfile.ZipFile(apk) as z:
               names = z.namelist()
               for needed in ("lib/arm64-v8a/libSDL2.so", "lib/arm64-v8a/libmain.so",
+                             "lib/arm64-v8a/libsampnet.so",
                              "classes.dex", "AndroidManifest.xml"):
                   if needed not in names:
                       sys.exit("APK missing " + needed)

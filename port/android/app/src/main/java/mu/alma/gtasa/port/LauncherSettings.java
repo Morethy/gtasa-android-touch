@@ -16,9 +16,15 @@ final class LauncherSettings {
     static final String KEY_LOOK_INVERT_X = "look_invert_x";
     static final String KEY_LOOK_INVERT_Y = "look_invert_y";
     static final String KEY_SHADOWS = "shadows";
+    static final String KEY_SERVER_HOST = "server_host";
+    static final String KEY_SERVER_PORT = "server_port";
+    static final String KEY_PLAYER_NAME = "player_name";
 
     static final String DEFAULT_DIR = "/storage/emulated/0/GTA-SA";
     static final String DEFAULT_SHADOWS = "low";
+    static final String DEFAULT_SERVER_HOST = "";
+    static final int DEFAULT_SERVER_PORT = 7777;
+    static final String DEFAULT_PLAYER_NAME = "Player";
     static final String RENDERER = "gles2";
 
     private LauncherSettings() {

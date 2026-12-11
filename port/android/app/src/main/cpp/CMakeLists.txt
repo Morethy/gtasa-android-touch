@@ -64,6 +64,9 @@ add_subdirectory("${REPO_ROOT}/port/android/game" "${CMAKE_BINARY_DIR}/game")
 # Clean-room SA-MP protocol client: handshake, auth and ClientJoin.
 add_subdirectory("${REPO_ROOT}/port/network" "${CMAKE_BINARY_DIR}/samp_net")
 
+add_library(sampnet SHARED samp_jni.cpp)
+target_link_libraries(sampnet samp_net)
+
 # libmain.so: SDL_main + every game object. android.app.lib_name is "main".
 add_library(main SHARED main.c ${GTASA_CORE_OBJECTS})
 set_target_properties(main PROPERTIES LINKER_LANGUAGE CXX)
@@ -77,7 +80,6 @@ target_link_libraries(main
     c++_static
     c++abi
     SDL2::SDL2
-    samp_net
     openal
     gtasa_vorbis
     OpenSLES
