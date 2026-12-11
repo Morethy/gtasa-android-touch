@@ -7,6 +7,7 @@ on:
     paths:
       - '.github/workflows/samp-server-test.yml'
       - 'tools/samp_probe.py'
+      - 'port/network/**'
 
 permissions:
   contents: read
@@ -96,6 +97,18 @@ jobs:
             https://github.com/openmultiplayer/open.mp /tmp/openmp-src
           git -C /tmp/openmp-src submodule update --init --depth 1 lib/RakNet
 
+      - name: Build C++ join probe
+        run: |
+          g++ -std=c++17 -O2 -Wall -Wextra -Werror -Iport/network \
+            port/network/samp_protocol.cpp \
+            port/network/samp_tables.cpp \
+            port/network/samp_client.cpp \
+            port/network/samp_client_test.cpp \
+            -o /tmp/samp_client_test
+
+      - name: C++ protocol unit tests
+        run: /tmp/samp_client_test
+
       - name: Raw open request
         run: |
           SAMPRakNet=/tmp/openmp-src/lib/RakNet/SAMPRakNet.cpp \
@@ -107,6 +120,12 @@ jobs:
           SAMPRakNet=/tmp/openmp-src/lib/RakNet/SAMPRakNet.cpp \
             timeout 90 python3 tools/samp_probe.py 127.0.0.1 7777 \
             2>&1 | tee .cache/openmp-server/join-probe.log
+
+      - name: Run C++ join probe
+        run: |
+          set -o pipefail
+          timeout 90 /tmp/samp_client_test 127.0.0.1 7777 CppTest \
+            2>&1 | tee .cache/openmp-server/cpp-probe.log
 
       - name: Network trace
         if: always()
