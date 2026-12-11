@@ -239,7 +239,10 @@ bool CGame::Initialise(const char *pDatFile)
         CTheScripts::Process();
     }
 
-    TheCamera.Process();
+#if defined(GTA_PORT)
+    if (!PortMultiplayerMode())
+#endif
+        TheCamera.Process();
 
     Init3(pDatFile);
 
@@ -378,7 +381,10 @@ void CGame::ReInitGameObjectVariables()
             CTheScripts::Process();
         }
 
-        TheCamera.Process();
+#if defined(GTA_PORT)
+        if (!PortMultiplayerMode())
+#endif
+            TheCamera.Process();
         CTrain::InitTrains();
     }
 
