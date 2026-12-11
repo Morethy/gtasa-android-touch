@@ -114,6 +114,21 @@ class BitWriter:
             self.bit(0)
             self.u8(low)
 
+    def compressed_u32(self, value):
+        raw = struct.pack("<I", value)
+        for index in (3, 2, 1):
+            if raw[index]:
+                self.bit(0)
+                self.bytes(raw[: index + 1])
+                return
+            self.bit(1)
+        if (raw[0] & 0xF0) == 0:
+            self.bit(1)
+            self.bitsv(raw[0] & 0x0F, 4)
+        else:
+            self.bit(0)
+            self.u8(raw[0])
+
     def align(self):
         while len(self.bits) % 8:
             self.bit(0)
@@ -363,7 +378,7 @@ def main():
                     writer = BitWriter()
                     writer.u8(20)
                     writer.u8(25)
-                    writer.compressed_u16(len(rpc) * 8)
+                    writer.compressed_u32(len(rpc) * 8)
                     writer.bytes(rpc)
                     send_reliable(writer.data())
                     accepted = True
