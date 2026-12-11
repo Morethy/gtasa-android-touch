@@ -86,6 +86,7 @@ public class GateActivity extends Activity {
     private EditText serverHostField;
     private EditText serverPortField;
     private EditText playerNameField;
+    private Switch multiplayerSwitch;
     private TextView serverStatus;
     private Button testServerButton;
     private boolean serverTestRunning;
@@ -321,8 +322,8 @@ public class GateActivity extends Activity {
         addSection(root, "MULTIPLAYER");
         TextView serverNote = text(
                 "Test a server before starting the game. The check performs the SA-MP "
-                        + "handshake, authentication and join, then disconnects. It does not "
-                        + "start the game yet.",
+                        + "handshake, authentication and join, then disconnects. Join server on "
+                        + "launch starts the session with the game; for now it carries chat only.",
                 12, 0xFF7D878D, false);
         serverNote.setPadding(0, 0, 0, dp(6));
         root.addView(serverNote);
@@ -358,6 +359,10 @@ public class GateActivity extends Activity {
         playerNameField.setTextColor(0xFFE8ECEE);
         playerNameField.setHintTextColor(0xFF6B747A);
         root.addView(playerNameField, matchWrap());
+
+        multiplayerSwitch = new Switch(this);
+        multiplayerSwitch.setChecked(prefs.getBoolean(LauncherSettings.KEY_MULTIPLAYER, false));
+        addRow(root, "Join server on launch", multiplayerSwitch, false);
 
         testServerButton = new Button(this);
         testServerButton.setText("Test server join");
@@ -1203,6 +1208,7 @@ public class GateActivity extends Activity {
                 .putInt(LauncherSettings.KEY_SERVER_PORT, port)
                 .putString(LauncherSettings.KEY_PLAYER_NAME,
                         playerNameField.getText().toString().trim())
+                .putBoolean(LauncherSettings.KEY_MULTIPLAYER, multiplayerSwitch.isChecked())
                 .apply();
     }
 

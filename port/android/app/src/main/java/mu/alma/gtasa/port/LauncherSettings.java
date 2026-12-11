@@ -19,6 +19,7 @@ final class LauncherSettings {
     static final String KEY_SERVER_HOST = "server_host";
     static final String KEY_SERVER_PORT = "server_port";
     static final String KEY_PLAYER_NAME = "player_name";
+    static final String KEY_MULTIPLAYER = "multiplayer_session";
 
     static final String DEFAULT_DIR = "/storage/emulated/0/GTA-SA";
     static final String DEFAULT_SHADOWS = "low";
