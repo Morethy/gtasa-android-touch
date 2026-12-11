@@ -18,7 +18,7 @@ Last updated: 2026-12-11
 
 - Repo: `/root/gtasa-touch-controls` (GitHub `Morethy/gtasa-android-touch`).
 - Branch: `samp-server-ci`.
-- Working tree: `1.1.9`, `versionCode 32`, `PORT_VERSION "1.1.9-touch"` (SA-MP special skins, ped-model guards, dialog responses, skins/world state, no SP world systems, SA-MP chat/dialog UI).
+- Working tree: `1.1.10`, `versionCode 33`, `PORT_VERSION "1.1.10-touch"` (spawn-order fix on top of 1.1.9: SA-MP special skins, ped-model guards, dialog responses, skins/world state, no SP world systems, SA-MP chat/dialog UI).
 - Last delivered APK: `/sdcard/GTA-SA-Port-1.1.9-touch.apk`.
   - SHA-256: `d823b198380f714fc5075f23f3a6614c645cc27438764d936c4ea4ba5468f622`
   - CI run `48785757250`; 12,316,605 bytes; V2 signer `CN=GTA SA Port Touch, O=Morethy, C=US`; local protocol unit test `UNIT_OK`.
@@ -131,12 +131,32 @@ Last updated: 2026-12-11
 - This is separate from the startup crash: the session thread received the denial while `InitialiseGame()` was crashing on the null player.
 - The Python probe reaches RPC 139 against the same server, so the server is not universally closing SA-MP joins; compare the 1.1.7 denial reason with the probe.
 
+### Confirmed: 1.1.9 spawn is the server's intro holding position
+
+- The 1.1.9 device log is `/sdcard/GTASA.z2p/port.log` (9,647 lines, 2026-12-11). It reaches `spawned:147`, and skin 4 maps to model 290 without crashing.
+- Sequence after login: RPC 68 class spawn `1958.33 1343.12 15.36`, then RPC 156 interior `10`, RPC 15 `controllable 0`, and world position `1437.29 -1069.03 84.70`; at `53400.678` the server moves the player to `1437.29 -1069.03 -64.93`.
+- No stock geometry exists at that position; `CWorld::RemoveFallenPeds` recovered the player to `1439.75 -1042.29 23.83` while interior 10 persisted, so the map and radar stayed culled.
+- The server sent `Start the game by completing newbie quests. Use the command: /quest` (and later `Baraye shoru kardane marahe quest : /quest`). The log contains no chat sent by the user, so `/quest` was never tried.
+- 645 RPC 44 `CreateObject` calls arrived in this session: 10 pre-login at `53376.418`, more during `53378-53379`, heavy bursts at `53395-53398`, and the last two at `53401.202`/`53403.699`. The client logs only `unhandled RPC id=44` once and ignores every object.
+- A second 1.1.9 run in the same log (14,172 lines) sent `/quest` as player 305 at `57366.208`; the server echoed the chat but sent no `controllable 1`, no new position/interior, and no dialog. Client sync stayed at the class spawn `1958.33 1343.12 15.37` (`sync #100` at `57374.815`) instead of the server's holding position `1437.29 -1069.03`.
+- Cause: duplicate RPC 68/128 requeued the class spawn after RPC 12, and `PortMultiplayerFrame` applied a pending spawn after world updates, so the class spawn overrode the server's holding position. The server did not send the later `-64.93` position in this run.
+- Working-tree fix (not built yet): `Session::queue_spawn_locked` ignores an identical spawn replayed within 3 seconds after it was applied, and `PortMultiplayerFrame` now applies a pending spawn before world updates so a newer server world position wins. Host protocol unit test: `UNIT_OK`.
+- The packet log does not record RPC 44 payloads, so object positions are not available from this log. A host probe did capture 196 pre-login objects (model IDs in the stock range, spread across the map); none were within 600 units of the spawn holding position. Post-login object payloads still need capture.
+- RPC 105/134 in the host probe were login/HUD textdraws (`ALPHA`, `MOBILE`, `LD_BEAT` icons, and clock textdraw 168, e.g. `11/12/2026_17:26:34`, updated every second). All captured textdraws had `selectable=0`; there is no evidence of a clickable textdraw UI.
+
+### Confirmed: dialog response order and new-account path
+
+- `SampDialogView` maps visible `button2` to `response=0` and visible `button1` to `response=1`; input text is only sent for `response=1`. In SA-MP terms, `response=1` is button1 (Login/Next), `response=0` is button2 (Cancel/Skip). The 1.1.9 log's `RPC 62 response=1 text=11` is the positive Login button.
+- Host probe against `svr.alphasamp.ir:7777` decoded the live registration flow: `Register` (password) -> `Referral system` (Skip) -> `Gender` -> `Verify Number` (phone) -> SMS code. New accounts cannot be completed without an SMS-capable phone; the user's existing verified account is needed to capture post-login RPC 44 payloads.
+
 ### Dead ends / ruled out
 
 - Server rejects all SA-MP clients: false; Python probe reaches RPC 139.
 - Zero-spawn rejection blocks sync: already handled by `PortSampApplySpawn` returning 1 for zero/near-zero positions.
 - `CStreaming::LoadScene` deleting remote players: false; it only deletes building/object/dummy RW objects.
 - `CTheScripts::Process` running in MP is harmless; no active scripts.
+- Pre-login RPC 44 objects are the spawn room: false in the host probe; its 196 pre-login objects are map-wide and none are near the holding position. Post-login objects are still unverified.
+- Clickable textdraw UI blocks the intro: false for the captured textdraws; all were `selectable=0`.
 - APK install/signature problems: ruled out; 1.1.4 installed and launched.
 
 ## 4. Changes Made
@@ -181,14 +201,18 @@ Last updated: 2026-12-11
 - 1.1.7 is delivered; the device log showed session 0 joined and spawned (skin 170), and session 1 received the alphasamp login dialog (RPC 61) but was kicked because the client could not answer it.
 - 1.1.8 reached the alphasamp registration/login flow on the device, then crashed after RPC 68 spawn with class skin `4` (`bbthin`); the crash was a null `CModelInfo::GetModelInfo(4)` in `CStreaming::RequestModel`.
 - 1.1.9 fixes that path: SA-MP special skins are loaded into `MODEL_SPECIAL01` through `CStreaming::RequestSpecialChar`, and all ped-model requests now check for a valid `MI_TYPE_PED` model info and fall back to `MODEL_MALE01`.
-- 1.1.9 is built and delivered; awaiting a device run after installing `/sdcard/GTA-SA-Port-1.1.9-touch.apk`.
+- 1.1.9 was run on the device (`/sdcard/GTASA.z2p/port.log`, 9,647 lines): spawn reaches `spawned:147`, skin 4 logs `local skin: model 290 applied for skin 4`, and the later server skin 79 logs `local skin: model 79 applied for skin 79`. No crash.
+- A second run with `/quest` (same log, 14,172 lines) reaches `spawned:305`; `/quest` is sent and echoed, but controls stay 0 and the client remains at the class spawn because a duplicate spawn overrides the server's holding position. The spawn-override fix is in the working tree, not built.
+- The remaining symptom is the server's intro state, not a crash: interior 10, `controllable 0`, and position `1437.29 -1069.03 -64.93`; the server says `/quest`. The player falls, `RemoveFallenPeds` recovers them at `1439.75 -1042.29 23.83`, and the world/radar stay culled. `/quest` was never sent.
+- The client ignores 645 RPC 44 `CreateObject` calls in that session. Object support is now the main code gap, but the packet log has no payloads; pre-login host-probe objects were all map content, not the holding room.
+- A host probe can finish the registration dialog flow up to `Verify Number`, but a new account needs an SMS code. Use the user's verified account to capture post-login RPC 44 payloads.
 - Remote players with special skins still fall back to `MODEL_MALE01`; only the local player's special skin uses slot 0. Extend the special-slot allocator if remote special skins are needed.
-- Invisible CJ is expected to be fixed by applying the server skin and clearing `m_pSkinTexture` for non-zero skins; confirmed for normal skins, special-skin rendering still to be confirmed on the device.
+- Invisible CJ is fixed for the tested skins (4 -> 290, then 79); special-skin rendering is still to be visually confirmed.
 - Launcher join test no longer has the 5 s post-join cutoff; it waits up to the caller's 30 s and reports RPC 130 reasons.
 
 ### Log capture steps (1.1.9)
 
-1. Install `GTA-SA-Port-1.1.9-touch.apk`.
+1. Use the installed `/sdcard/GTA-SA-Port-1.1.9-touch.apk` (already run once; no rebuild needed for the `/quest` retest).
 2. Clear the old log: `: > /sdcard/GTASA.z2p/port.log` (or delete `port.log` in the game folder).
 3. Optional device-side logcat clear: `adb logcat -c` (if adb is available).
 4. Launch the app, use `TEST SERVER`, then `JOIN SERVER`, and let it crash or show `server closed`.
@@ -197,12 +221,8 @@ Last updated: 2026-12-11
 
 ### Immediate next actions
 
-1. Install/update `/sdcard/GTA-SA-Port-1.1.9-touch.apk` (already built; CI `48785757250`).
-2. Clear `port.log`, join the alphasamp server, and check:
-   - `RPC 61 dialog ... body=...` decodes the real login dialog.
-   - `RPC 62 dialog response ...` is sent after pressing Login/Register.
-   - The RPC 68 spawn with `skin=4` is followed by `local skin: model 290 applied for skin 4`, not a crash.
-   - Other special skins use `local skin: special model ...`; invalid models log the fallback and do not crash.
-   - No `CPopulation` NPCs or yellow entry-exit markers remain.
-3. If the dialog body is garbled, compare the Huffman decoder against the raw RPC 61 payload; if the server uses a custom model (DL), add the missing `CustomModelID` fields for RPC 68/128.
-4. Keep this file updated with the device result; if this build is good, remove the temporary `svr.alphasamp.ir` live-probe artifact notes and tag the release.
+1. With approval, bump to 1.1.10 and build the working-tree spawn-order fix (`queue_spawn_locked` duplicate suppression + spawn-before-world ordering); host protocol test is already `UNIT_OK`.
+2. Install the new APK, log in, and send `/quest`; check that sync stays at the server holding position around `1437,-1069` and that the server sends the later `-64.93` update and/or `controllable 1`.
+3. If the world is still void, add RPC 44 payload logging (or finish the host probe with the user's verified account), decode the post-login objects, and implement minimal `CObject` creation/streaming for RPC 44.
+4. If the dialog body is garbled, compare the Huffman decoder against the raw RPC 61 payload; if the server uses a custom model (DL), add the missing `CustomModelID` fields for RPC 68/128.
+5. Keep this file updated with the device result; if this build is good, remove the temporary `svr.alphasamp.ir` live-probe artifact notes and tag the release.
