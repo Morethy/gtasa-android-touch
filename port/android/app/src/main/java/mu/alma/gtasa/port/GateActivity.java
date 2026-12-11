@@ -23,6 +23,7 @@ import android.provider.Settings;
 import android.text.InputFilter;
 import android.text.InputType;
 import android.util.DisplayMetrics;
+import android.util.Log;
 import android.view.Display;
 import android.view.Gravity;
 import android.view.View;
@@ -67,6 +68,8 @@ import java.util.concurrent.Executors;
  */
 public class GateActivity extends Activity {
 
+    private static final String TAG = "GTASAPort";
+
     private static final int REQUEST_STORAGE = 1;
     private static final int REQUEST_IMPORT_SAVES = 2;
     private static final int REQUEST_ADD_MUSIC = 3;
@@ -77,6 +80,8 @@ public class GateActivity extends Activity {
     }
 
     private static native String nativeTestServer(String host, int port, String name);
+
+    private static native void nativeLog(String message);
 
     private SharedPreferences prefs;
     private ExecutorService serverExecutor;
@@ -125,9 +130,33 @@ public class GateActivity extends Activity {
         }
     }
 
+    private void log(String message) {
+        Log.i(TAG, message);
+        try {
+            nativeLog("launcher: " + message);
+        } catch (UnsatisfiedLinkError ignored) {
+        }
+    }
+
+    private void installCrashLogger() {
+        final Thread.UncaughtExceptionHandler previous =
+                Thread.getDefaultUncaughtExceptionHandler();
+        Thread.setDefaultUncaughtExceptionHandler(new Thread.UncaughtExceptionHandler() {
+            @Override
+            public void uncaughtException(Thread thread, Throwable throwable) {
+                log("UNCAUGHT EXCEPTION in " + thread.getName() + "\n"
+                        + Log.getStackTraceString(throwable));
+                if (previous != null)
+                    previous.uncaughtException(thread, throwable);
+            }
+        });
+    }
+
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
+        installCrashLogger();
+        log("GateActivity.onCreate");
         getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
         prefs = getSharedPreferences(LauncherSettings.PREFS, MODE_PRIVATE);
         serverExecutor = Executors.newSingleThreadExecutor();
@@ -137,16 +166,19 @@ public class GateActivity extends Activity {
         setContentView(rootFrame);
         autoDetectGameFolder();
         updateStatus();
+        log("GateActivity.onCreate done");
     }
 
     @Override
     protected void onResume() {
         super.onResume();
+        log("GateActivity.onResume");
         updateStatus();
     }
 
     @Override
     protected void onPause() {
+        log("GateActivity.onPause");
         super.onPause();
         saveSettings();
         if (layoutEditor != null)
@@ -156,6 +188,7 @@ public class GateActivity extends Activity {
 
     @Override
     protected void onDestroy() {
+        log("GateActivity.onDestroy");
         if (serverExecutor != null)
             serverExecutor.shutdownNow();
         super.onDestroy();
@@ -1185,17 +1218,22 @@ public class GateActivity extends Activity {
 
         saveSettings();
         File dir = currentDir();
+        log("startGame host=" + host + " port=" + port + " name=" + name
+                + " dir=" + dir.getAbsolutePath());
         if (!hasStorageAccess()) {
+            log("startGame blocked: no storage access");
             showStorageDialog();
             return;
         }
         if (!gameFilesPresent(dir)) {
+            log("startGame blocked: game files missing in " + dir.getAbsolutePath());
             showFilesDialog(dir);
             return;
         }
         if (!writeLauncherConf(dir))
             return;
         showServerStatus("Joining " + host + ":" + port + " as " + name + "...", 0xFFA7B0B4);
+        log("startGame launching GameActivity");
         startActivity(new Intent(this, GameActivity.class));
     }
 
@@ -1258,11 +1296,13 @@ public class GateActivity extends Activity {
         saveSettings();
         serverTestRunning = true;
         testServerButton.setEnabled(false);
+        log("testServer host=" + host + " port=" + port + " name=" + name);
         showServerStatus("Contacting " + host + ":" + port + "...", 0xFFA7B0B4);
         serverExecutor.execute(new Runnable() {
             @Override
             public void run() {
                 final String result = nativeTestServer(host, port, name);
+                log("testServer result=" + result);
                 runOnUiThread(new Runnable() {
                     @Override
                     public void run() {
@@ -1291,6 +1331,7 @@ public class GateActivity extends Activity {
     private void showServerStatus(String message, int color) {
         if (serverStatus == null)
             return;
+        log("server status: " + message);
         serverStatus.setText(message);
         serverStatus.setTextColor(color);
     }
@@ -1335,8 +1376,10 @@ public class GateActivity extends Activity {
             FileWriter writer = new FileWriter(new File(getFilesDir(), "launcher.conf"));
             writer.write(out.toString());
             writer.close();
+            log("launcher.conf written:\n" + out);
             return true;
         } catch (IOException e) {
+            log("launcher.conf write failed: " + e);
             Toast.makeText(this, "Could not write the launcher settings: " + e.getMessage(),
                     Toast.LENGTH_LONG).show();
             return false;

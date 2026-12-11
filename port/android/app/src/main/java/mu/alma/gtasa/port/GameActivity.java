@@ -10,6 +10,7 @@ import android.os.Looper;
 import android.app.AlertDialog;
 import android.text.InputType;
 import android.text.TextUtils;
+import android.util.Log;
 import android.view.Gravity;
 import android.view.KeyEvent;
 import android.view.View;
@@ -29,6 +30,8 @@ import java.util.ArrayList;
  * the native entry point reads before starting the game.
  */
 public class GameActivity extends SDLActivity {
+
+    private static final String TAG = "GTASAPort";
 
     private TouchControlsView controls;
     private TextView fpsView;
@@ -67,6 +70,7 @@ public class GameActivity extends SDLActivity {
                 if (!status.equals(lastMultiplayerStatus)) {
                     lastMultiplayerStatus = status;
                     mpStatusView.setText(describeMultiplayerStatus(status));
+                    log("multiplayer status: " + status);
                 }
             }
             String events = nativeMultiplayerPoll();
@@ -78,9 +82,33 @@ public class GameActivity extends SDLActivity {
         }
     };
 
+    private void log(String message) {
+        Log.i(TAG, message);
+        try {
+            nativeLog("game: " + message);
+        } catch (UnsatisfiedLinkError ignored) {
+        }
+    }
+
+    private void installCrashLogger() {
+        final Thread.UncaughtExceptionHandler previous =
+                Thread.getDefaultUncaughtExceptionHandler();
+        Thread.setDefaultUncaughtExceptionHandler(new Thread.UncaughtExceptionHandler() {
+            @Override
+            public void uncaughtException(Thread thread, Throwable throwable) {
+                log("UNCAUGHT EXCEPTION in " + thread.getName() + "\n"
+                        + Log.getStackTraceString(throwable));
+                if (previous != null)
+                    previous.uncaughtException(thread, throwable);
+            }
+        });
+    }
+
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
+        installCrashLogger();
+        log("GameActivity.onCreate");
         getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
 
         SharedPreferences prefs = getSharedPreferences(LauncherSettings.PREFS, MODE_PRIVATE);
@@ -141,6 +169,7 @@ public class GameActivity extends SDLActivity {
             name = LauncherSettings.DEFAULT_PLAYER_NAME;
 
         multiplayerConfigured = true;
+        log("multiplayer config host=" + host + " port=" + port + " name=" + name);
         float density = getResources().getDisplayMetrics().density;
 
         mpStatusView = new TextView(this);
@@ -217,6 +246,7 @@ public class GameActivity extends SDLActivity {
         mLayout.addView(mpChatView, chatParams);
 
         nativeStartMultiplayer(host, port, name);
+        log("nativeStartMultiplayer called");
     }
 
     private String describeMultiplayerStatus(String status) {
@@ -234,6 +264,7 @@ public class GameActivity extends SDLActivity {
     }
 
     private void handleMultiplayerEvent(String event) {
+        log("event: " + event);
         if (event.startsWith("chat:")) {
             int tab = event.indexOf('\t');
             if (tab >= 0)
@@ -274,8 +305,10 @@ public class GameActivity extends SDLActivity {
                 .setView(input)
                 .setPositiveButton("Send", (view, which) -> {
                     String message = input.getText().toString().trim();
-                    if (!message.isEmpty())
+                    if (!message.isEmpty()) {
+                        log("chat send: " + message);
                         nativeSendChat(message);
+                    }
                 })
                 .setNegativeButton("Cancel", null)
                 .create();
@@ -287,6 +320,7 @@ public class GameActivity extends SDLActivity {
 
     @Override
     protected void onPause() {
+        log("GameActivity.onPause");
         if (controls != null)
             controls.releaseAll();
         // Before Android destroys the window's surface: the render thread lets go of
@@ -301,6 +335,7 @@ public class GameActivity extends SDLActivity {
     @Override
     protected void onResume() {
         super.onResume();
+        log("GameActivity.onResume");
         nativeSetPaused(false);
         if (fpsView != null) {
             fpsHandler.removeCallbacks(fpsTick);
@@ -314,6 +349,7 @@ public class GameActivity extends SDLActivity {
 
     @Override
     protected void onDestroy() {
+        log("GameActivity.onDestroy");
         fpsHandler.removeCallbacks(fpsTick);
         mpHandler.removeCallbacks(mpTick);
         nativeStopMultiplayer();
@@ -391,6 +427,8 @@ public class GameActivity extends SDLActivity {
             missionDialog = null;
         }
     }
+
+    private static native void nativeLog(String message);
 
     private static native void nativeSetPaused(boolean paused);
 

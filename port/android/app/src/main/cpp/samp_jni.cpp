@@ -1,5 +1,7 @@
 #include <jni.h>
+#include <android/log.h>
 
+#include "debug_log.h"
 #include "samp_client.h"
 
 #include <cstdio>
@@ -20,12 +22,21 @@ std::string from_java(JNIEnv* env, jstring value) {
 
 }  // namespace
 
+extern "C" JNIEXPORT void JNICALL
+Java_mu_alma_gtasa_port_GateActivity_nativeLog(JNIEnv* env, jclass, jstring message) {
+    const std::string text = from_java(env, message);
+    __android_log_print(ANDROID_LOG_INFO, "gtasa-launcher", "%s", text.c_str());
+    PortLogInfo("launcher", "%s", text.c_str());
+}
+
 extern "C" JNIEXPORT jstring JNICALL
 Java_mu_alma_gtasa_port_GateActivity_nativeTestServer(JNIEnv* env, jclass, jstring host,
                                                       jint port, jstring name) {
     const std::string server = from_java(env, host);
     const std::string player = from_java(env, name);
 
+    PortLogInfo("samptest", "nativeTestServer host=%s port=%d name=%s", server.c_str(),
+                static_cast<int>(port), player.c_str());
     samp::Client client;
     samp::JoinResult result;
     const bool joined =
@@ -36,5 +47,6 @@ Java_mu_alma_gtasa_port_GateActivity_nativeTestServer(JNIEnv* env, jclass, jstri
     const std::string message =
         joined ? "JOIN_OK " + std::to_string(result.player_id) + " " + token
                : "JOIN_FAILED " + result.error;
+    PortLogInfo("samptest", "nativeTestServer result=%s", message.c_str());
     return env->NewStringUTF(message.c_str());
 }

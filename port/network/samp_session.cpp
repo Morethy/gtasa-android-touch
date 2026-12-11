@@ -1,8 +1,10 @@
 #include "samp_session.h"
 
+#include "debug_log.h"
 #include "samp_protocol.h"
 #include "samp_tables.h"
 
+#include <arpa/inet.h>
 #include <netdb.h>
 #include <netinet/in.h>
 #include <poll.h>
@@ -144,8 +146,11 @@ Session::~Session() {
 }
 
 bool Session::start(const std::string& host, uint16_t port, const std::string& name) {
+    PortLogInfo("samp", "start requested host=%s port=%u name=%s", host.c_str(), (unsigned)port,
+                name.c_str());
     stop();
     if (host.empty() || name.empty() || name.size() > 255) {
+        PortLogError("samp", "invalid server or player name");
         set_status("error:invalid server or player name");
         return false;
     }
@@ -168,19 +173,24 @@ bool Session::start(const std::string& host, uint16_t port, const std::string& n
     try {
         thread_ = std::thread(&Session::run, this, host, port, name);
     } catch (...) {
+        PortLogError("samp", "cannot start network thread");
         running_ = false;
         active_ = false;
         set_status("error:cannot start network thread");
         return false;
     }
+    PortLogInfo("samp", "network thread started");
     return true;
 }
 
 void Session::stop() {
+    PortLogInfo("samp", "stop requested (running=%d active=%d thread=%d)", running_.load(),
+                active_.load(), thread_.joinable() ? 1 : 0);
     running_ = false;
     if (thread_.joinable())
         thread_.join();
     active_ = false;
+    PortLogInfo("samp", "network thread stopped");
 }
 
 bool Session::active() const {
@@ -208,6 +218,7 @@ void Session::send_chat(const std::string& message) {
     if (message.empty())
         return;
     std::string text = message.substr(0, 128);
+    PortLogInfo("samp", "chat queued length=%zu", text.size());
     std::lock_guard<std::mutex> lock(mutex_);
     if (chat_queue_.size() >= 16)
         chat_queue_.pop_front();
@@ -229,6 +240,7 @@ bool Session::pending_spawn_info(SpawnInfo& spawn) const {
 
 void Session::mark_spawn_applied() {
     std::lock_guard<std::mutex> lock(mutex_);
+    PortLogInfo("samp", "spawn marked applied");
     spawn_pending_ = false;
     spawn_applied_ = true;
 }
@@ -244,21 +256,31 @@ std::vector<RemotePlayer> Session::remote_players() const {
 
 void Session::set_status(const std::string& status) {
     std::lock_guard<std::mutex> lock(mutex_);
+    if (status_ != status)
+        PortLogInfo("samp", "status -> %s", status.c_str());
     status_ = status;
 }
 
 void Session::push_event(const std::string& event) {
     std::lock_guard<std::mutex> lock(mutex_);
+    PortLogInfo("samp", "event: %s", event.c_str());
     events_.push_back(event);
 }
 
 void Session::run(std::string host, uint16_t port, std::string name) {
     using Clock = std::chrono::steady_clock;
 
+    const auto session_start = Clock::now();
     int socket = -1;
     sockaddr_in server{};
+    PortLogInfo("samp", "run begin host=%s port=%u name=%s", host.c_str(), (unsigned)port,
+                name.c_str());
 
     auto finish = [&](const std::string& error) {
+        const auto elapsed = std::chrono::duration_cast<std::chrono::milliseconds>(
+                                 Clock::now() - session_start)
+                                 .count();
+        PortLogError("samp", "finish: %s (after %lld ms)", error.c_str(), (long long)elapsed);
         if (socket >= 0) {
             close(socket);
             socket = -1;
@@ -281,7 +303,9 @@ void Session::run(std::string host, uint16_t port, std::string name) {
     hints.ai_protocol = IPPROTO_UDP;
     addrinfo* addresses = nullptr;
     const std::string port_text = std::to_string(port);
+    PortLogInfo("samp", "resolving %s:%s", host.c_str(), port_text.c_str());
     if (getaddrinfo(host.c_str(), port_text.c_str(), &hints, &addresses) != 0 || !addresses) {
+        PortLogError("samp", "getaddrinfo failed for %s:%s", host.c_str(), port_text.c_str());
         finish("cannot resolve server");
         return;
     }
@@ -289,13 +313,18 @@ void Session::run(std::string host, uint16_t port, std::string name) {
     for (addrinfo* address = addresses; address; address = address->ai_next) {
         const int candidate =
             ::socket(address->ai_family, address->ai_socktype, address->ai_protocol);
-        if (candidate < 0)
+        if (candidate < 0) {
+            PortLogWarn("samp", "socket() failed: %s", strerror(errno));
             continue;
+        }
         if (connect(candidate, address->ai_addr, address->ai_addrlen) == 0) {
             socket = candidate;
             server = *reinterpret_cast<sockaddr_in*>(address->ai_addr);
+            PortLogInfo("samp", "UDP connected to %s:%u", inet_ntoa(server.sin_addr),
+                        (unsigned)ntohs(server.sin_port));
             break;
         }
+        PortLogWarn("samp", "connect() failed: %s", strerror(errno));
         close(candidate);
     }
     freeaddrinfo(addresses);
@@ -322,18 +351,34 @@ void Session::run(std::string host, uint16_t port, std::string name) {
     Clock::time_point join_time;
     Clock::time_point last_sync;
     uint64_t last_remote_purge = 0;
+    uint64_t tx_raw_count = 0;
+    uint64_t rx_raw_count = 0;
+    uint64_t sync_sent = 0;
+    uint64_t rpc_count = 0;
+    bool unknown_rpc[256] = {};
 
     auto send_raw = [&](const std::vector<uint8_t>& packet) {
+        const uint8_t first = packet.empty() ? 0 : packet[0];
+        PortLogInfo("samp", "tx raw #%llu %zu bytes id=0x%02x", (unsigned long long)++tx_raw_count,
+                    packet.size(), (unsigned)first);
         const std::vector<uint8_t> encoded = encrypt_datagram(packet, port);
         const ssize_t sent = send(socket, encoded.data(), encoded.size(), 0);
+        if (sent != static_cast<ssize_t>(encoded.size()))
+            PortLogError("samp", "send failed: sent=%zd/%zu errno=%d (%s)", sent, encoded.size(), errno,
+                         strerror(errno));
         return sent == static_cast<ssize_t>(encoded.size());
     };
 
     auto send_reliable = [&](const std::vector<uint8_t>& payload) {
-        return send_raw(build_reliable(payload, message++));
+        const uint16_t sequence = message++;
+        PortLogInfo("samp", "tx reliable seq=%u payload=%zu bytes id=0x%02x", (unsigned)sequence,
+                    payload.size(), payload.empty() ? 0u : (unsigned)payload[0]);
+        return send_raw(build_reliable(payload, sequence));
     };
 
     auto send_rpc = [&](uint8_t id, const std::vector<uint8_t>& body, uint32_t body_bits) {
+        PortLogInfo("samp", "tx rpc id=%u body_bits=%u body_bytes=%zu", (unsigned)id,
+                    (unsigned)body_bits, body.size());
         BitWriter writer;
         writer.write_u8(kRpc);
         writer.write_u8(id);
@@ -392,6 +437,13 @@ void Session::run(std::string host, uint16_t port, std::string name) {
         writer.write_u16(0);
         writer.write_u16(0);
         writer.write_u16(0);
+        sync_sent++;
+        if (sync_sent == 1 || sync_sent % 100 == 0) {
+            PortLogInfo("samp",
+                        "sync #%llu pos=%.2f %.2f %.2f health=%.0f armour=%.0f state_valid=%d",
+                        (unsigned long long)sync_sent, state.position[0], state.position[1],
+                        state.position[2], state.health, state.armour, state.valid ? 1 : 0);
+        }
         return send_raw(build_unreliable_sequenced(writer.data(), message++, 1, sync_order++));
     };
 
@@ -401,13 +453,22 @@ void Session::run(std::string host, uint16_t port, std::string name) {
         uint8_t rpc_id = 0;
         uint32_t bit_length = 0;
         if (!reader.read_u8(id) || !reader.read_u8(rpc_id) ||
-            !reader.read_compressed_u32(bit_length))
+            !reader.read_compressed_u32(bit_length)) {
+            PortLogWarn("samp", "rpc parse failed: payload=%zu bytes", payload.size());
             return true;
-        if (bit_length > reader.bits_left())
+        }
+        if (bit_length > reader.bits_left()) {
+            PortLogWarn("samp", "rpc %u declares %u bits, only %zu left", (unsigned)rpc_id,
+                        (unsigned)bit_length, reader.bits_left());
             return true;
+        }
+        rpc_count++;
+        PortLogInfo("samp", "rx rpc #%llu id=%u bits=%u bytes=%zu", (unsigned long long)rpc_count,
+                    (unsigned)rpc_id, (unsigned)bit_length, payload.size());
 
         if (rpc_id == 139) {
             if (!init_received) {
+                PortLogInfo("samp", "RPC 139 InitGame received; player_id=%u", (unsigned)player_id);
                 init_received = true;
                 set_status("joined:" + std::to_string(player_id));
                 push_event("system:Joined server as player " +
@@ -416,8 +477,11 @@ void Session::run(std::string host, uint16_t port, std::string name) {
                     const std::vector<uint8_t> body{0, 0};
                     if (!send_rpc(128, body, 16))
                         return false;
+                    PortLogInfo("samp", "RPC 128 RequestClass sent (class 0, team 0)");
                     class_sent = true;
                 }
+            } else {
+                PortLogInfo("samp", "RPC 139 duplicate ignored");
             }
         } else if (rpc_id == 128) {
             uint8_t outcome = 0;
@@ -438,6 +502,19 @@ void Session::run(std::string host, uint16_t port, std::string name) {
                 reader.read_u32(ammo[2]);
             (void)team;
             (void)unknown;
+            PortLogInfo("samp",
+                        "RPC 128 class response parsed=%d outcome=%u team=%u skin=%u pos=%.2f %.2f %.2f "
+                        "rot=%.2f weapons=%u,%u,%u ammo=%u,%u,%u",
+                        parsed ? 1 : 0, (unsigned)outcome, (unsigned)team, (unsigned)skin,
+                        parsed ? position[0] : 0.0f, parsed ? position[1] : 0.0f,
+                        parsed ? position[2] : 0.0f, parsed ? rotation : 0.0f,
+                        parsed ? weapons[0] : 0u, parsed ? weapons[1] : 0u,
+                        parsed ? weapons[2] : 0u, parsed ? ammo[0] : 0u, parsed ? ammo[1] : 0u,
+                        parsed ? ammo[2] : 0u);
+            if (!parsed)
+                PortLogWarn("samp", "RPC 128 class response could not be parsed");
+            else if (outcome == 0)
+                PortLogWarn("samp", "RPC 128 class rejected by server");
 
             if (parsed && outcome != 0) {
                 SpawnInfo spawn;
@@ -454,18 +531,26 @@ void Session::run(std::string host, uint16_t port, std::string name) {
                     spawn_pending_ = true;
                     spawn_applied_ = false;
                 }
+                PortLogInfo("samp", "spawn pending: skin=%d pos=%.2f %.2f %.2f rot=%.2f",
+                            spawn.skin, spawn.position[0], spawn.position[1], spawn.position[2],
+                            spawn.rotation);
             }
 
             if (class_sent && !spawn_requested) {
                 if (!send_rpc(129, {}, 0))
                     return false;
+                PortLogInfo("samp", "RPC 129 RequestSpawn sent");
                 spawn_requested = true;
             }
         } else if (rpc_id == 129) {
             uint32_t allow = 0;
-            if (reader.read_u32(allow) && allow != 0 && !spawned) {
+            const bool read = reader.read_u32(allow);
+            PortLogInfo("samp", "RPC 129 spawn response read=%d allow=%u spawned=%d", read ? 1 : 0,
+                        (unsigned)allow, spawned ? 1 : 0);
+            if (read && allow != 0 && !spawned) {
                 if (!send_rpc(52, {}, 0))
                     return false;
+                PortLogInfo("samp", "RPC 52 Spawn notification sent");
                 spawned = true;
                 set_status("spawned:" + std::to_string(player_id));
                 push_event("system:Spawned as player " + std::to_string(player_id) + ".");
@@ -477,6 +562,8 @@ void Session::run(std::string host, uint16_t port, std::string name) {
             if (reader.read_u16(sender) && reader.read_u8(length) &&
                 reader.read_bytes(length, text)) {
                 push_event("chat:" + std::to_string(sender) + '\t' + sanitize(text));
+            } else {
+                PortLogWarn("samp", "RPC 101 chat could not be parsed");
             }
         } else if (rpc_id == 93) {
             uint32_t colour = 0;
@@ -485,17 +572,25 @@ void Session::run(std::string host, uint16_t port, std::string name) {
             if (reader.read_u32(colour) && reader.read_u32(length) && length <= 255 &&
                 reader.read_bytes(length, text)) {
                 push_event("system:" + sanitize(text));
+            } else {
+                PortLogWarn("samp", "RPC 93 client message could not be parsed");
             }
         } else if (rpc_id == 138) {
             uint16_t leaving = 0xFFFF;
             if (reader.read_u16(leaving)) {
+                PortLogInfo("samp", "RPC 138 player left id=%u", (unsigned)leaving);
                 std::lock_guard<std::mutex> lock(mutex_);
                 remote_players_.erase(leaving);
             }
+        } else if (!unknown_rpc[rpc_id]) {
+            unknown_rpc[rpc_id] = true;
+            PortLogInfo("samp", "unhandled RPC id=%u bits=%u (logged once)", (unsigned)rpc_id,
+                        (unsigned)bit_length);
         }
         return true;
     };
 
+    PortLogInfo("samp", "sending initial open connection request");
     if (!send_raw({kOpenConnectionRequest, 0, 0})) {
         finish("cannot send open request");
         return;
@@ -509,6 +604,7 @@ void Session::run(std::string host, uint16_t port, std::string name) {
         if (ready < 0) {
             if (errno == EINTR)
                 continue;
+            PortLogError("samp", "poll failed: %s", strerror(errno));
             finish("poll failed");
             return;
         }
@@ -519,10 +615,12 @@ void Session::run(std::string host, uint16_t port, std::string name) {
         if (current_ms - last_remote_purge >= 1000) {
             std::lock_guard<std::mutex> lock(mutex_);
             for (auto entry = remote_players_.begin(); entry != remote_players_.end();) {
-                if (current_ms - entry->second.last_seen_ms > 10000)
+                if (current_ms - entry->second.last_seen_ms > 10000) {
+                    PortLogInfo("samp", "remote player %u timed out", (unsigned)entry->first);
                     entry = remote_players_.erase(entry);
-                else
+                } else {
                     ++entry;
+                }
             }
             last_remote_purge = current_ms;
         }
@@ -533,13 +631,17 @@ void Session::run(std::string host, uint16_t port, std::string name) {
             if (received < 0) {
                 if (errno == EINTR || errno == EAGAIN)
                     continue;
+                PortLogError("samp", "recv failed: %s", strerror(errno));
                 finish("recv failed");
                 return;
             }
             if (received > 0) {
                 const std::vector<uint8_t> data(buffer, buffer + received);
+                PortLogInfo("samp", "rx raw #%llu %zd bytes first=0x%02x",
+                            (unsigned long long)++rx_raw_count, received, (unsigned)data[0]);
 
                 if (received == 2 && data[0] == kOpenConnectionReply) {
+                    PortLogInfo("samp", "open connection reply received");
                     if (!request_sent) {
                         if (!send_reliable({kConnectionRequest})) {
                             finish("cannot send connection request");
@@ -550,6 +652,8 @@ void Session::run(std::string host, uint16_t port, std::string name) {
                 } else if (received == 3 && data[0] == kOpenConnectionCookie) {
                     const uint16_t cookie = read_u16(data.data() + 1);
                     const uint16_t retry = static_cast<uint16_t>(cookie ^ 0x6969);
+                    PortLogInfo("samp", "open connection cookie=0x%04x retry=0x%04x", (unsigned)cookie,
+                                (unsigned)retry);
                     if (!send_raw({kOpenConnectionRequest, static_cast<uint8_t>(retry & 0xFF),
                                    static_cast<uint8_t>((retry >> 8) & 0xFF)})) {
                         finish("cannot send open retry");
@@ -561,6 +665,10 @@ void Session::run(std::string host, uint16_t port, std::string name) {
                     if (parse_datagram(data, datagram)) {
                         std::vector<uint16_t> ack_messages;
                         for (const ReliablePacket& packet : datagram.packets) {
+                            PortLogInfo("samp", "rx packet id=0x%02x size=%zu reliability=%u seq=%u",
+                                        packet.payload.empty() ? 0u : (unsigned)packet.payload[0],
+                                        packet.payload.size(), (unsigned)packet.reliability,
+                                        (unsigned)packet.message);
                             if (packet.reliability == kReliable ||
                                 packet.reliability == kReliableOrdered ||
                                 packet.reliability == kReliableSequenced)
@@ -585,11 +693,16 @@ void Session::run(std::string host, uint16_t port, std::string name) {
                                 const std::string::size_type nul = challenge.find('\0');
                                 if (nul != std::string::npos)
                                     challenge.resize(nul);
+                                PortLogInfo("samp", "auth challenge length=%zu text=%s",
+                                            challenge.size(),
+                                            challenge.size() <= 32 ? challenge.c_str() : "(long)");
                                 const std::string response = auth_response(challenge);
                                 if (response.empty()) {
+                                    PortLogError("samp", "unknown auth challenge");
                                     finish("unknown auth challenge");
                                     return;
                                 }
+                                PortLogInfo("samp", "auth response length=%zu", response.size());
                                 std::vector<uint8_t> auth{
                                     static_cast<uint8_t>(kAuthKey),
                                     static_cast<uint8_t>(response.size()),
@@ -609,6 +722,9 @@ void Session::run(std::string host, uint16_t port, std::string name) {
                                 token = read_u32(packet.payload.data() + 9);
                                 accepted = true;
                                 accept_time = now;
+                                PortLogInfo("samp",
+                                            "connection accepted: player_id=%u token=0x%08x",
+                                            (unsigned)player_id, (unsigned)token);
                                 push_event("system:Connected. Authenticating...");
 
                                 if (!incoming_sent) {
@@ -666,6 +782,11 @@ void Session::run(std::string host, uint16_t port, std::string name) {
                                     }
                                     join_sent = true;
                                     join_time = now;
+                                    PortLogInfo("samp",
+                                                "client join sent: name=%s version=%s key_len=%zu "
+                                                "rpc_bytes=%zu",
+                                                name.c_str(), kJoinVersion, sizeof(kJoinKey) - 1,
+                                                rpc.size());
                                 }
                             } else if (packet_id == kRpc) {
                                 if (!handle_rpc(packet.payload)) {
@@ -677,25 +798,34 @@ void Session::run(std::string host, uint16_t port, std::string name) {
                                 if (parse_remote_player(packet.payload, player_id, remote)) {
                                     std::lock_guard<std::mutex> lock(mutex_);
                                     remote_players_[remote.id] = remote;
+                                } else {
+                                    PortLogWarn("samp", "remote player packet 207 parse failed (%zu bytes)",
+                                                packet.payload.size());
                                 }
                             } else if (packet_id == 32 || packet_id == 33) {
+                                PortLogError("samp", "server closed the connection (packet id=%u)",
+                                             (unsigned)packet_id);
                                 finish("server closed the connection");
                                 return;
                             }
                         }
 
                         if (!ack_messages.empty()) {
+                            PortLogInfo("samp", "acking %zu reliable packets", ack_messages.size());
                             if (!send_raw(build_ack(ack_messages))) {
                                 finish("cannot send ack");
                                 return;
                             }
                         }
+                    } else {
+                        PortLogWarn("samp", "datagram parse failed (%zd bytes)", received);
                     }
                 }
             }
         }
 
         if (!request_sent && now - last_open > std::chrono::seconds(1)) {
+            PortLogInfo("samp", "no open reply yet, retrying open request");
             if (!send_raw({kOpenConnectionRequest, 0, 0})) {
                 finish("cannot resend open request");
                 return;
@@ -704,11 +834,16 @@ void Session::run(std::string host, uint16_t port, std::string name) {
         }
 
         if (join_sent && !init_received && now - join_time > std::chrono::seconds(20)) {
+            const auto waited = std::chrono::duration_cast<std::chrono::milliseconds>(
+                                    now - join_time)
+                                    .count();
+            PortLogError("samp", "no InitGame after %lld ms; giving up", (long long)waited);
             finish("no init game");
             return;
         }
 
         if (accepted && !join_sent && now - accept_time > std::chrono::seconds(5)) {
+            PortLogError("samp", "join was not sent within 5 s of accept");
             finish("join not sent");
             return;
         }
@@ -726,6 +861,7 @@ void Session::run(std::string host, uint16_t port, std::string name) {
                 std::vector<uint8_t> body;
                 body.push_back(static_cast<uint8_t>(chat.size()));
                 body.insert(body.end(), chat.begin(), chat.end());
+                PortLogInfo("samp", "sending chat length=%zu", chat.size());
                 if (!send_rpc(101, body, static_cast<uint32_t>(body.size() * 8))) {
                     finish("cannot send chat");
                     return;
@@ -750,6 +886,9 @@ void Session::run(std::string host, uint16_t port, std::string name) {
         }
     }
 
+    PortLogInfo("samp", "run loop ended (tx_raw=%llu rx_raw=%llu rpcs=%llu syncs=%llu)",
+                (unsigned long long)tx_raw_count, (unsigned long long)rx_raw_count,
+                (unsigned long long)rpc_count, (unsigned long long)sync_sent);
     if (socket >= 0)
         close(socket);
     active_ = false;

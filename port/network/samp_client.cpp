@@ -1,5 +1,6 @@
 #include "samp_client.h"
 
+#include "debug_log.h"
 #include "samp_protocol.h"
 #include "samp_tables.h"
 
@@ -68,8 +69,12 @@ Client::~Client() {
 
 bool Client::join(const std::string& host, uint16_t port, const std::string& name,
                   int timeout_ms, JoinResult& result) {
+    const auto started = std::chrono::steady_clock::now();
     result = JoinResult();
+    PortLogInfo("samptest", "join begin host=%s port=%u name=%s timeout=%d ms", host.c_str(),
+                (unsigned)port, name.c_str(), timeout_ms);
     if (name.empty() || name.size() > 255) {
+        PortLogError("samptest", "invalid player name");
         result.error = "invalid player name";
         return false;
     }
@@ -81,6 +86,7 @@ bool Client::join(const std::string& host, uint16_t port, const std::string& nam
     addrinfo* addresses = nullptr;
     const std::string port_text = std::to_string(port);
     if (getaddrinfo(host.c_str(), port_text.c_str(), &hints, &addresses) != 0 || !addresses) {
+        PortLogError("samptest", "cannot resolve %s:%s", host.c_str(), port_text.c_str());
         result.error = "cannot resolve server";
         return false;
     }
@@ -95,16 +101,25 @@ bool Client::join(const std::string& host, uint16_t port, const std::string& nam
             server = *reinterpret_cast<sockaddr_in*>(address->ai_addr);
             break;
         }
+        PortLogWarn("samptest", "connect failed: %s", strerror(errno));
         close(socket);
     }
     freeaddrinfo(addresses);
     if (socket_ < 0) {
+        PortLogError("samptest", "cannot connect socket");
         result.error = "cannot connect socket";
         return false;
     }
     port_ = port;
+    PortLogInfo("samptest", "socket connected");
 
     const auto finish = [&](const std::string& error) {
+        const auto elapsed = std::chrono::duration_cast<std::chrono::milliseconds>(
+                                 std::chrono::steady_clock::now() - started)
+                                 .count();
+        PortLogError("samptest", "finish: %s after %lld ms (joined=%d player=%u token=0x%08x)",
+                     error.c_str(), (long long)elapsed, result.joined ? 1 : 0,
+                     (unsigned)result.player_id, (unsigned)result.token);
         result.error = error;
         close(socket_);
         socket_ = -1;
@@ -112,8 +127,14 @@ bool Client::join(const std::string& host, uint16_t port, const std::string& nam
     };
 
     const auto send_reliable = [&](const std::vector<uint8_t>& payload) {
-        const std::vector<uint8_t> packet = build_reliable(payload, message_number_++);
-        return send_packet(socket_, packet, port_);
+        const uint16_t sequence = message_number_++;
+        PortLogInfo("samptest", "tx reliable seq=%u payload=%zu id=0x%02x", (unsigned)sequence,
+                    payload.size(), payload.empty() ? 0u : (unsigned)payload[0]);
+        const std::vector<uint8_t> packet = build_reliable(payload, sequence);
+        const bool sent = send_packet(socket_, packet, port_);
+        if (!sent)
+            PortLogError("samptest", "send failed: %s", strerror(errno));
+        return sent;
     };
 
     bool open_reply = false;
@@ -128,6 +149,7 @@ bool Client::join(const std::string& host, uint16_t port, const std::string& nam
     auto join_time = std::chrono::steady_clock::now();
     const auto deadline = join_time + std::chrono::milliseconds(timeout_ms);
 
+    PortLogInfo("samptest", "sending initial open connection request");
     if (!send_packet(socket_, {kOpenConnectionRequest, 0, 0}, port_))
         return finish("cannot send open request");
 
@@ -143,8 +165,14 @@ bool Client::join(const std::string& host, uint16_t port, const std::string& nam
         }
         if (ready == 0) {
             if (join_sent &&
-                std::chrono::steady_clock::now() - join_time > std::chrono::seconds(5))
+                std::chrono::steady_clock::now() - join_time > std::chrono::seconds(5)) {
+                const auto waited = std::chrono::duration_cast<std::chrono::milliseconds>(
+                                        std::chrono::steady_clock::now() - join_time)
+                                        .count();
+                PortLogError("samptest", "no join RPC within %lld ms of sending join",
+                             (long long)waited);
                 return finish("no join RPC");
+            }
             continue;
         }
 
@@ -158,8 +186,10 @@ bool Client::join(const std::string& host, uint16_t port, const std::string& nam
         if (received == 0)
             continue;
         const std::vector<uint8_t> data(buffer, buffer + received);
+        PortLogInfo("samptest", "rx %zd bytes first=0x%02x", received, (unsigned)data[0]);
 
         if (received == 2 && data[0] == kOpenConnectionReply) {
+            PortLogInfo("samptest", "open connection reply");
             open_reply = true;
             if (!request_sent) {
                 if (!send_reliable({kConnectionRequest}))
@@ -171,6 +201,8 @@ bool Client::join(const std::string& host, uint16_t port, const std::string& nam
         if (received == 3 && data[0] == kOpenConnectionCookie) {
             const uint16_t cookie = read_u16(data.data() + 1);
             const uint16_t retry = static_cast<uint16_t>(cookie ^ 0x6969);
+            PortLogInfo("samptest", "open connection cookie=0x%04x retry=0x%04x", (unsigned)cookie,
+                        (unsigned)retry);
             if (!send_packet(socket_,
                              {kOpenConnectionRequest, static_cast<uint8_t>(retry & 0xFF),
                               static_cast<uint8_t>((retry >> 8) & 0xFF)},
@@ -180,8 +212,10 @@ bool Client::join(const std::string& host, uint16_t port, const std::string& nam
         }
 
         Datagram datagram;
-        if (!parse_datagram(data, datagram))
+        if (!parse_datagram(data, datagram)) {
+            PortLogWarn("samptest", "datagram parse failed (%zd bytes)", received);
             continue;
+        }
 
         std::vector<uint16_t> ack_messages;
         for (const ReliablePacket& packet : datagram.packets) {
@@ -192,6 +226,9 @@ bool Client::join(const std::string& host, uint16_t port, const std::string& nam
                 continue;
 
             const uint8_t packet_id = packet.payload[0];
+            PortLogInfo("samptest", "rx packet id=0x%02x size=%zu reliability=%u seq=%u",
+                        (unsigned)packet_id, packet.payload.size(), (unsigned)packet.reliability,
+                        (unsigned)packet.message);
             if (packet_id == kAuthKey && !auth_sent) {
                 if (packet.payload.size() < 2)
                     return finish("short auth challenge");
@@ -203,9 +240,11 @@ bool Client::join(const std::string& host, uint16_t port, const std::string& nam
                 const std::string::size_type nul = challenge.find('\0');
                 if (nul != std::string::npos)
                     challenge.resize(nul);
+                PortLogInfo("samptest", "auth challenge length=%zu", challenge.size());
                 const std::string response = auth_response(challenge);
                 if (response.empty())
                     return finish("unknown auth challenge");
+                PortLogInfo("samptest", "auth response length=%zu", response.size());
                 std::vector<uint8_t> auth{static_cast<uint8_t>(kAuthKey),
                                           static_cast<uint8_t>(response.size())};
                 auth.insert(auth.end(), response.begin(), response.end());
@@ -217,6 +256,8 @@ bool Client::join(const std::string& host, uint16_t port, const std::string& nam
                     return finish("short connection accepted");
                 player_id = read_u16(packet.payload.data() + 7);
                 token = read_u32(packet.payload.data() + 9);
+                PortLogInfo("samptest", "connection accepted player_id=%u token=0x%08x",
+                            (unsigned)player_id, (unsigned)token);
                 if (!incoming_sent) {
                     std::vector<uint8_t> incoming{kNewIncomingConnection};
                     const uint8_t* address =
@@ -238,6 +279,7 @@ bool Client::join(const std::string& host, uint16_t port, const std::string& nam
                         return finish("cannot send client join");
                     join_sent = true;
                     join_time = std::chrono::steady_clock::now();
+                    PortLogInfo("samptest", "client join sent rpc_bytes=%zu", rpc.size());
                 }
                 accepted = true;
             } else if (packet_id == kRpc) {
@@ -246,16 +288,24 @@ bool Client::join(const std::string& host, uint16_t port, const std::string& nam
                 uint8_t rpc_id = 0;
                 uint32_t bit_length = 0;
                 if (reader.read_u8(id) && reader.read_u8(rpc_id) &&
-                    reader.read_compressed_u32(bit_length) &&
-                    (rpc_id == 128 || rpc_id == 139)) {
-                    joined = true;
-                    break;
+                    reader.read_compressed_u32(bit_length)) {
+                    PortLogInfo("samptest", "rx rpc id=%u bits=%u", (unsigned)rpc_id,
+                                (unsigned)bit_length);
+                    if (rpc_id == 128 || rpc_id == 139) {
+                        PortLogInfo("samptest", "join confirmed by RPC %u", (unsigned)rpc_id);
+                        joined = true;
+                        break;
+                    }
+                } else {
+                    PortLogWarn("samptest", "rpc parse failed in packet");
                 }
             }
         }
 
-        if (!ack_messages.empty())
+        if (!ack_messages.empty()) {
+            PortLogInfo("samptest", "acking %zu reliable packets", ack_messages.size());
             send_packet(socket_, build_ack(ack_messages), port_);
+        }
         if (joined)
             break;
     }
@@ -264,6 +314,12 @@ bool Client::join(const std::string& host, uint16_t port, const std::string& nam
     result.error = joined ? "" : (open_reply ? "join timed out" : "no open reply");
     result.player_id = player_id;
     result.token = token;
+    const auto elapsed = std::chrono::duration_cast<std::chrono::milliseconds>(
+                             std::chrono::steady_clock::now() - started)
+                             .count();
+    PortLogInfo("samptest", "join result joined=%d error=%s player=%u token=0x%08x elapsed=%lld ms",
+                joined ? 1 : 0, result.error.c_str(), (unsigned)result.player_id,
+                (unsigned)result.token, (long long)elapsed);
     close(socket_);
     socket_ = -1;
     return joined;

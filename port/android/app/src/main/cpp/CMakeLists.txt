@@ -65,10 +65,12 @@ add_subdirectory("${REPO_ROOT}/port/android/game" "${CMAKE_BINARY_DIR}/game")
 add_subdirectory("${REPO_ROOT}/port/network" "${CMAKE_BINARY_DIR}/samp_net")
 
 add_library(sampnet SHARED samp_jni.cpp)
-target_link_libraries(sampnet samp_net)
+target_link_libraries(sampnet samp_net log)
+target_include_directories(sampnet PRIVATE "${REPO_ROOT}/port")
 
 # libmain.so: SDL_main + every game object. android.app.lib_name is "main".
 add_library(main SHARED main.c multiplayer_jni.cpp ${GTASA_CORE_OBJECTS})
+target_include_directories(main PRIVATE "${REPO_ROOT}/port")
 set_target_properties(main PROPERTIES LINKER_LANGUAGE CXX)
 
 target_compile_options(main PRIVATE -Wall -Wextra -O2)

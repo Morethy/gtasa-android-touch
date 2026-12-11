@@ -16,6 +16,8 @@
 #include <android/log.h>
 #include <jni.h>
 
+#include "debug_log.h"
+
 #include <pthread.h>
 #include <stdint.h>
 #include <stdio.h>
@@ -30,7 +32,7 @@
 /* Bumped with build.gradle's versionName: the launcher shows the same string, so a
  * report can tell a new build from an old one at a glance. */
 #ifndef PORT_VERSION
-#define PORT_VERSION "1.1.4-touch"
+#define PORT_VERSION "1.1.5-touch"
 #endif
 
 /* The folder the player copies the PC game into (GateActivity checks it too). */
@@ -58,6 +60,19 @@ extern void PortRadarTap(float x, float y);
 extern void PortMissionRetry(void);
 extern void PortMissionSkip(void);
 extern void PortMissionDismissPrompt(void);
+
+JNIEXPORT void JNICALL Java_mu_alma_gtasa_port_GameActivity_nativeLog(JNIEnv *env, jclass clazz, jstring message)
+{
+    const char *chars;
+    (void)clazz;
+    if (!message)
+        return;
+    chars = (*env)->GetStringUTFChars(env, message, NULL);
+    if (!chars)
+        return;
+    PortLogInfo("java", "%s", chars);
+    (*env)->ReleaseStringUTFChars(env, message, chars);
+}
 
 JNIEXPORT void JNICALL Java_mu_alma_gtasa_port_GameActivity_nativeSetPaused(JNIEnv *env, jclass clazz, jboolean paused)
 {
@@ -143,6 +158,7 @@ static void port_log_open(const char *dir)
     fprintf(port_log, "\n==== GTA SA Port %s, %s ====\n", PORT_VERSION, stamp);
     fprintf(port_log, "game folder: %s\n", dir);
     fflush(port_log);
+    PortLogInfo("boot", "port.log opened at %s (version %s)", path, PORT_VERSION);
 }
 
 /* Written straight to port.log from a signal handler (osw_linux.cpp's CrashHandler):
@@ -301,9 +317,12 @@ static void read_launcher_conf(const char *internal, char *game_dir, size_t game
     unsetenv("GTASA_PORT_MP");
 
     snprintf(path, sizeof(path), "%s/launcher.conf", internal);
+    PortLogInfo("boot", "reading launcher settings from %s", path);
     file = fopen(path, "r");
-    if (!file)
+    if (!file) {
+        PortLogInfo("boot", "no launcher.conf; using defaults");
         return;
+    }
     while (fgets(line, sizeof(line), file)) {
         char *newline = strchr(line, '\n');
         char *equals;
@@ -323,6 +342,7 @@ static void read_launcher_conf(const char *internal, char *game_dir, size_t game
         while (length > 0 && (value[length - 1] == '\r' || value[length - 1] == ' '))
             value[--length] = 0;
 
+        PortLogInfo("boot", "launcher.conf: %s=%s", key, value);
         if (!strcmp(key, "datadir") && *value)
             snprintf(game_dir, game_size, "%s", value);
         else if (!strcmp(key, "resolution") && *value)
@@ -357,9 +377,14 @@ int main(int argc, char **argv)
     port_log_open(GAME_DIR);
     logcat_start();
     __android_log_print(ANDROID_LOG_INFO, LOG_TAG, "GTA SA Port %s", PORT_VERSION);
+    PortLogInfo("boot", "==== GTA SA Port %s starting ====", PORT_VERSION);
+    PortLogInfo("boot", "argc=%d argv0=%s", argc, argv && argc > 0 ? argv[0] : "(null)");
 
     /* the launcher's settings, then the folders the game expects */
     internal = SDL_AndroidGetInternalStoragePath();
+    PortLogInfo("boot", "internal storage: %s", internal ? internal : "(null)");
+    PortLogInfo("boot", "external storage: %s",
+                SDL_AndroidGetExternalStoragePath() ? SDL_AndroidGetExternalStoragePath() : "(null)");
     game[0] = 0;
     if (internal) {
         read_launcher_conf(internal, game, sizeof(game));
@@ -368,16 +393,21 @@ int main(int argc, char **argv)
         snprintf(user, sizeof(user), "/data/data/mu.alma.gtasa.port/files/user");
     }
     mkdir(user, 0770);
+    PortLogInfo("boot", "launcher game folder: %s", game[0] ? game : "(none)");
+    PortLogInfo("boot", "user folder: %s", user);
 
     dir = game[0] ? game : GAME_DIR;
+    PortLogInfo("boot", "candidate game folder: %s", dir);
     port_log_open(dir);  /* when the player keeps the game somewhere else */
 
     /* the player's folder, else the app's own external/internal folders (kept apart from
      * the launcher's path, which a fallback must not overwrite) */
     if (!game_files_at(dir)) {
+        PortLogWarn("boot", "models/gta3.img or data/gta.dat missing in %s", dir);
         external = SDL_AndroidGetExternalStoragePath();
         if (external) {
             snprintf(fallback, sizeof(fallback), "%s/game", external);
+            PortLogInfo("boot", "checking fallback game folder %s", fallback);
             if (game_files_at(fallback)) {
                 dir = fallback;
                 __android_log_print(ANDROID_LOG_INFO, LOG_TAG, "no game files at %s, using %s", game[0] ? game : GAME_DIR,
@@ -389,6 +419,7 @@ int main(int argc, char **argv)
         internal = SDL_AndroidGetInternalStoragePath();
         if (internal) {
             snprintf(fallback, sizeof(fallback), "%s/game", internal);
+            PortLogInfo("boot", "checking fallback game folder %s", fallback);
             if (game_files_at(fallback)) {
                 dir = fallback;
                 __android_log_print(ANDROID_LOG_INFO, LOG_TAG, "no game files at %s, using %s", game[0] ? game : GAME_DIR,
@@ -410,15 +441,28 @@ int main(int argc, char **argv)
                         getenv("GTASA_PORT_WINDOWED") ? " (windowed)" : " (fullscreen)");
     fprintf(stderr, "GTA SA Port %s, audio %s\n", PORT_VERSION,
             getenv("GTASA_PORT_AUDIO") ? getenv("GTASA_PORT_AUDIO") : "on");
+    PortLogInfo("boot", "final game data: %s", dir);
+    PortLogInfo("boot", "final user files: %s", user);
+    PortLogInfo("boot", "video mode: %s%s",
+                getenv("GTASA_PORT_VIDEOMODE") ? getenv("GTASA_PORT_VIDEOMODE") : "native",
+                getenv("GTASA_PORT_WINDOWED") ? " (windowed)" : " (fullscreen)");
+    PortLogInfo("boot", "renderer: %s", getenv("GTASA_RENDERER") ? getenv("GTASA_RENDERER") : "(default)");
+    PortLogInfo("boot", "audio: %s", getenv("GTASA_PORT_AUDIO") ? getenv("GTASA_PORT_AUDIO") : "on");
+    PortLogInfo("boot", "multiplayer mode env: %s",
+                getenv("GTASA_PORT_MP") ? getenv("GTASA_PORT_MP") : "(unset)");
 
-    if (chdir(dir) != 0)
+    if (chdir(dir) != 0) {
         __android_log_print(ANDROID_LOG_ERROR, LOG_TAG, "chdir %s failed", dir);
+        PortLogError("boot", "chdir %s failed", dir);
+    }
 
     /* the game reads argc/argv for --data and friends; the folders are set above */
     args[0] = (char *)"gta_sa";
     args[1] = NULL;
+    PortLogInfo("boot", "entering gtasa_main");
     result = gtasa_main(1, args);
 
     __android_log_print(ANDROID_LOG_INFO, LOG_TAG, "gtasa_main returned %d", result);
+    PortLogInfo("boot", "gtasa_main returned %d", result);
     return result;
 }

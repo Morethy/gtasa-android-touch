@@ -29,20 +29,24 @@
 #include "Peds/population.h"
 #endif
 
+#include "../../debug_log.h"
+
+#include <chrono>
 #include <execinfo.h>
+#include <fcntl.h>
 #include <math.h>
 #include <signal.h>
+#include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <sys/stat.h>
 #include <time.h>
+#include <unwind.h>
 #include <unistd.h>
 
-#if defined(__ANDROID__)
 #include <dlfcn.h>
 #include <ucontext.h>
-#endif
 
 #include "Core/Camera.h"
 #include "Vehicles/Vehicle.h"
@@ -1897,32 +1901,53 @@ extern "C" int PortMultiplayerMode(void)
 
 static void StartMultiplayerPlayer()
 {
-    if (FindPlayerPed(0))
+    const auto started = std::chrono::steady_clock::now();
+    auto elapsed_ms = [&]() {
+        return std::chrono::duration_cast<std::chrono::milliseconds>(
+                   std::chrono::steady_clock::now() - started)
+            .count();
+    };
+
+    PortLogInfo("game", "StartMultiplayerPlayer begin state=%u frame=%u player0=%p", (unsigned)gGameState,
+                (unsigned)CTimer::m_FrameCounter, (void *)FindPlayerPed(0));
+    if (FindPlayerPed(0)) {
+        PortLogInfo("game", "StartMultiplayerPlayer: player already exists");
         return;
+    }
 
     // A safe stock-map spot until the server's class spawn arrives: Grove Street, outside
     // Sweet's house. The network thread's spawn teleports the player when RPC 128 does.
     const CVector spawn(2490.0f, -1663.0f, 13.0f);
 
     if (!CStreaming::HasModelLoaded(0)) {
+        PortLogInfo("game", "multiplayer: requesting player model 0");
         CStreaming::RequestSpecialModel(0, "player",
                                         STRFLAG_DONTDELETE | STRFLAG_FORCE_LOAD | STRFLAG_PRIORITY_LOAD);
         CStreaming::LoadAllRequestedModels(true);
+        PortLogInfo("game", "multiplayer: LoadAllRequestedModels(player) done after %lld ms loaded=%d",
+                    (long long)elapsed_ms(), (int)CStreaming::HasModelLoaded(0));
     }
     if (!CStreaming::HasModelLoaded(0)) {
+        PortLogWarn("game", "multiplayer: player model 0 did not load");
         fprintf(stderr, "multiplayer: player model 0 did not load\n");
         return;
     }
 
+    PortLogInfo("game", "multiplayer: calling SetupPlayerPed(0)");
     CPlayerPed::SetupPlayerPed(0);
     CPlayerPed *ped = FindPlayerPed(0);
+    PortLogInfo("game", "multiplayer: SetupPlayerPed returned ped=%p after %lld ms", (void *)ped,
+                (long long)elapsed_ms());
     if (!ped) {
+        PortLogWarn("game", "multiplayer: SetupPlayerPed failed");
         fprintf(stderr, "multiplayer: SetupPlayerPed failed\n");
         return;
     }
 
+    PortLogInfo("game", "multiplayer: configuring ped");
     ped->SetCharCreatedBy(MISSION_CHAR);
     CWorld::PlayerInFocus = 0;
+    PortLogInfo("game", "multiplayer: teleporting to fallback spawn %.2f %.2f %.2f", spawn.x, spawn.y, spawn.z);
     ped->Teleport(spawn, false);
     ped->SetHeading(0.0f);
     ped->m_nHealth = 100.0f;
@@ -1943,15 +1968,20 @@ static void StartMultiplayerPlayer()
     CHud::m_WeaponState = CHud::ZONE_OFF;
     CHud::bScriptDontDisplayRadar = false;
 
+    PortLogInfo("game", "multiplayer: adding on-foot task");
     ped->GetPedIntelligence()->AddTaskDefault(new CTaskSimplePlayerOnFoot(), false);
+    PortLogInfo("game", "multiplayer: setting camera behind player");
     TheCamera.SetCameraDirectlyBehindForFollowPed_CamOnAString();
+    PortLogInfo("game", "multiplayer: CStreaming::LoadScene(%.2f %.2f %.2f) begin", spawn.x, spawn.y, spawn.z);
     CStreaming::LoadScene(spawn);
+    PortLogInfo("game", "multiplayer: CStreaming::LoadScene done after %lld ms", (long long)elapsed_ms());
 
     // No front end ran, so do its new-game fade: black now, then in over two seconds.
     TheCamera.SetFadeColour(0, 0, 0);
     TheCamera.Fade(0.0f, CCamera::FADE_OUT);
     TheCamera.ProcessFade();
     TheCamera.Fade(2.0f, CCamera::FADE_IN);
+    PortLogInfo("game", "StartMultiplayerPlayer done in %lld ms", (long long)elapsed_ms());
 }
 
 #if defined(__ANDROID__)
@@ -1961,12 +1991,31 @@ extern "C" void PortMultiplayerFrame(void);
 // 12 floats: position, velocity, quaternion, health, armour.
 extern "C" int PortLocalPlayerSnapshot(float *out)
 {
-    if (!out || gGameState != GS_PLAYING_GAME)
+    static bool loggedNotPlaying;
+    static bool loggedNoPed;
+    static bool loggedFirst;
+
+    if (!out || gGameState != GS_PLAYING_GAME) {
+        if (!loggedNotPlaying) {
+            loggedNotPlaying = true;
+            PortLogInfo("game", "snapshot: not playing yet (state=%u out=%p)", (unsigned)gGameState, (void *)out);
+        }
         return 0;
+    }
 
     CPlayerPed *ped = FindPlayerPed(0);
-    if (!ped)
+    if (!ped) {
+        if (!loggedNoPed) {
+            loggedNoPed = true;
+            PortLogWarn("game", "snapshot: no local player ped");
+        }
         return 0;
+    }
+    if (!loggedFirst) {
+        loggedFirst = true;
+        PortLogInfo("game", "snapshot: first valid local player ped=%p pos=%.2f %.2f %.2f", (void *)ped,
+                    ped->GetPosition().x, ped->GetPosition().y, ped->GetPosition().z);
+    }
 
     const CVector &position = ped->GetPosition();
     const CVector &velocity = ped->GetMoveSpeed();
@@ -2029,44 +2078,66 @@ extern "C" int PortSampApplySpawn(float x, float y, float z, float heading_radia
     (void)skin;
     (void)weapons;
     (void)ammo;
-    if (gGameState != GS_PLAYING_GAME)
+    PortLogInfo("game", "apply spawn: pos=%.2f %.2f %.2f heading=%.3f state=%u ped=%p", x, y, z,
+                heading_radians, (unsigned)gGameState, (void *)FindPlayerPed(0));
+    if (gGameState != GS_PLAYING_GAME) {
+        PortLogWarn("game", "apply spawn ignored: state=%u", (unsigned)gGameState);
         return 0;
-    if (!isfinite(x) || !isfinite(y) || !isfinite(z) || !isfinite(heading_radians))
+    }
+    if (!isfinite(x) || !isfinite(y) || !isfinite(z) || !isfinite(heading_radians)) {
+        PortLogWarn("game", "apply spawn ignored: non-finite position");
         return 0;
+    }
     CPlayerPed *ped = FindPlayerPed(0);
-    if (!ped)
+    if (!ped) {
+        PortLogWarn("game", "apply spawn ignored: no local ped");
         return 0;
+    }
     // open.mp sends 0,0,0 when the server has no class; keep the fallback spawn, but
     // mark the spawn handled so on-foot sync still starts.
-    if (x * x + y * y < 1.0f || z < -100.0f || z > 1000.0f)
+    if (x * x + y * y < 1.0f || z < -100.0f || z > 1000.0f) {
+        PortLogInfo("game", "apply spawn: server has no class, keeping fallback spawn");
         return 1;
+    }
 
     ped->Teleport(CVector(x, y, z), false);
     ped->SetHeading(heading_radians);
     ped->m_nHealth = 100.0f;
     ped->m_nArmour = 0.0f;
+    PortLogInfo("game", "apply spawn: CStreaming::LoadScene begin");
     CStreaming::LoadScene(CVector(x, y, z));
+    PortLogInfo("game", "apply spawn: CStreaming::LoadScene done");
     return 1;
 }
 
 extern "C" void PortSampClearRemotePeds(void)
 {
+    int removed = 0;
     for (int index = 0; index < kMaxRemotePeds; ++index) {
-        if (remotePedSlots[index].ped)
+        if (remotePedSlots[index].ped) {
             RemoveRemotePed(remotePedSlots[index]);
+            removed++;
+        }
     }
+    if (removed)
+        PortLogInfo("game", "remote peds: cleared %d", removed);
 }
 
 extern "C" void PortSampUpdateRemotePeds(const SampRemotePed *peds, int count)
 {
+    static int last_active = -1;
+
     if (gGameState != GS_PLAYING_GAME) {
         PortSampClearRemotePeds();
+        last_active = 0;
         return;
     }
 
     for (int index = 0; index < kMaxRemotePeds; ++index) {
         if (remotePedSlots[index].ped &&
             !CPools::GetPedPool().IsValidPtr(remotePedSlots[index].ped)) {
+            PortLogWarn("game", "remote peds: slot %d id=%u ped %p went invalid", index,
+                        (unsigned)remotePedSlots[index].id, (void *)remotePedSlots[index].ped);
             remotePedSlots[index].ped = NULL;
             remotePedSlots[index].id = 0xFFFF;
         }
@@ -2103,15 +2174,23 @@ extern "C" void PortSampUpdateRemotePeds(const SampRemotePed *peds, int count)
                 CStreaming::RequestModel(MODEL_MALE01, STRFLAG_FORCE_LOAD | STRFLAG_DONTDELETE);
                 if (!CStreaming::HasModelLoaded(MODEL_MALE01))
                     CStreaming::LoadAllRequestedModels(false);
-                if (!CStreaming::HasModelLoaded(MODEL_MALE01))
+                if (!CStreaming::HasModelLoaded(MODEL_MALE01)) {
+                    PortLogWarn("game", "remote peds: model %d not loaded, skipped id=%u", (int)MODEL_MALE01,
+                                (unsigned)incoming.id);
                     continue;
+                }
 
                 CPed *ped = CPopulation::AddPed(PEDTYPE_CIVMALE, MODEL_MALE01,
                                                 CVector(incoming.position[0], incoming.position[1],
                                                         incoming.position[2]),
                                                 false);
-                if (!ped)
+                if (!ped) {
+                    PortLogWarn("game", "remote peds: AddPed failed for id=%u", (unsigned)incoming.id);
                     continue;
+                }
+                PortLogInfo("game", "remote peds: created id=%u slot=%d ped=%p at %.2f %.2f %.2f",
+                            (unsigned)incoming.id, slot_index, (void *)ped, incoming.position[0],
+                            incoming.position[1], incoming.position[2]);
                 ped->SetCharCreatedBy(MISSION_CHAR);
                 ped->m_nHealth = 100.0f;
                 ped->m_nArmour = 0.0f;
@@ -2154,8 +2233,19 @@ extern "C" void PortSampUpdateRemotePeds(const SampRemotePed *peds, int count)
     }
 
     for (int index = 0; index < kMaxRemotePeds; ++index) {
-        if (remotePedSlots[index].ped && !seen[index])
+        if (remotePedSlots[index].ped && !seen[index]) {
+            PortLogInfo("game", "remote peds: removed id=%u slot=%d", (unsigned)remotePedSlots[index].id, index);
             RemoveRemotePed(remotePedSlots[index]);
+        }
+    }
+
+    int active = 0;
+    for (int index = 0; index < kMaxRemotePeds; ++index)
+        if (remotePedSlots[index].ped)
+            active++;
+    if (active != last_active) {
+        last_active = active;
+        PortLogInfo("game", "remote peds: active=%d incoming=%d", active, count);
     }
 }
 #endif
@@ -2196,59 +2286,160 @@ static void CrashWrite(const char *text)
 {
     PortLogDirect(text, (int)strlen(text));
 }
+static void CrashWriteN(const char *text, int length)
+{
+    PortLogDirect(text, length);
+}
 #else
 static void CrashWrite(const char *text)
 {
     if (write(2, text, strlen(text)) < 0) {
     }
 }
+static void CrashWriteN(const char *text, int length)
+{
+    if (write(2, text, length) < 0) {
+    }
+}
 #endif
+
+static void CrashDumpMaps(void)
+{
+    int fd = open("/proc/self/maps", O_RDONLY);
+    char buffer[4096];
+    ssize_t received;
+    size_t total = 0;
+
+    if (fd < 0) {
+        CrashWrite("  (no /proc/self/maps)\n");
+        return;
+    }
+    CrashWrite("--- /proc/self/maps ---\n");
+    while ((received = read(fd, buffer, sizeof(buffer))) > 0 && total < 65536) {
+        CrashWriteN(buffer, (int)received);
+        total += (size_t)received;
+    }
+    CrashWrite("\n--- end /proc/self/maps ---\n");
+    close(fd);
+}
+
+static uintptr_t crashBase;
+
+static void CrashLogAddress(const char *label, int index, uintptr_t address)
+{
+    char text[768];
+    int length;
+
+#if defined(__ANDROID__)
+    Dl_info symbol;
+    memset(&symbol, 0, sizeof(symbol));
+    if (dladdr((void *)address, &symbol)) {
+        const uintptr_t module_base = (uintptr_t)symbol.dli_fbase;
+        if (!crashBase && module_base)
+            crashBase = module_base;
+        if (symbol.dli_sname) {
+            length = snprintf(text, sizeof(text), "  %s#%02d %p %s+0x%lx module=%s base=%p off=0x%lx\n",
+                              label, index, (void *)address, symbol.dli_sname,
+                              (unsigned long)(address - (uintptr_t)symbol.dli_saddr),
+                              symbol.dli_fname ? symbol.dli_fname : "?", (void *)module_base,
+                              (unsigned long)(address - module_base));
+        } else {
+            length = snprintf(text, sizeof(text), "  %s#%02d %p %s+0x%lx base=%p\n", label, index,
+                              (void *)address, symbol.dli_fname ? symbol.dli_fname : "?",
+                              (unsigned long)(address - module_base), (void *)module_base);
+        }
+    } else {
+        length = snprintf(text, sizeof(text), "  %s#%02d %p (no dladdr)\n", label, index, (void *)address);
+    }
+#else
+    length = snprintf(text, sizeof(text), "  %s#%02d %p\n", label, index, (void *)address);
+#endif
+    if (length > 0)
+        CrashWrite(text);
+}
+
+struct CrashUnwindState {
+    int count;
+};
+
+static _Unwind_Reason_Code CrashUnwindFrame(struct _Unwind_Context *context, void *argument)
+{
+    CrashUnwindState *state = (CrashUnwindState *)argument;
+    const uintptr_t address = (uintptr_t)_Unwind_GetIP(context);
+    if (address) {
+        CrashLogAddress("bt", state->count, address);
+        state->count++;
+    }
+    return state->count >= 64 ? _URC_END_OF_STACK : _URC_NO_REASON;
+}
 
 static void CrashHandler(int signal, siginfo_t *info, void *context)
 {
     void *frames[64];
     char text[512];
-    uintptr_t pc = 0, base = 0;
+    uintptr_t pc = 0;
     int length, i, count;
+    const char *fault_kind = "fault";
+    const int code = info ? info->si_code : 0;
+
+    if (signal == SIGSEGV) {
+        if (code == 1)
+            fault_kind = "SEGV_MAPERR";
+        else if (code == 2)
+            fault_kind = "SEGV_ACCERR";
+        else
+            fault_kind = "SEGV";
+    } else if (signal == SIGBUS) {
+        fault_kind = "SIGBUS";
+    } else if (signal == SIGILL) {
+        fault_kind = "SIGILL";
+    } else if (signal == SIGFPE) {
+        fault_kind = "SIGFPE";
+    } else if (signal == SIGABRT) {
+        fault_kind = "SIGABRT";
+    }
 
 #if defined(__aarch64__)
     if (context)
         pc = (uintptr_t)((ucontext_t *)context)->uc_mcontext.pc;
 #endif
 
-    length = snprintf(text, sizeof(text), "\n*** CRASH: signal %d code %d fault %p pc %p state %u frame %u\n",
-                      signal, info ? info->si_code : 0, info ? info->si_addr : NULL, (void *)pc,
+    length = snprintf(text, sizeof(text),
+                      "\n*** CRASH: signal %d (%s) code %d fault %p pc %p state %u frame %u\n",
+                      signal, fault_kind, code, info ? info->si_addr : NULL, (void *)pc,
                       (unsigned)gGameState, (unsigned)CTimer::m_FrameCounter);
     CrashWrite(text);
+    if (pc)
+        CrashLogAddress("pc", 0, pc);
 
-    count = backtrace(frames, 64);
-    for (i = 0; i < count; i++) {
-#if defined(__ANDROID__)
-        Dl_info symbol;
-        uintptr_t address = (uintptr_t)frames[i];
-        const char *name = "?";
-        unsigned long offset = 0;
-        memset(&symbol, 0, sizeof(symbol));
-        if (dladdr(frames[i], &symbol)) {
-            if (!base && symbol.dli_fbase)
-                base = (uintptr_t)symbol.dli_fbase;
-            if (symbol.dli_sname) {
-                name = symbol.dli_sname;
-                offset = (unsigned long)(address - (uintptr_t)symbol.dli_saddr);
-            } else {
-                name = symbol.dli_fname ? symbol.dli_fname : "?";
-                offset = (unsigned long)(address - (uintptr_t)symbol.dli_fbase);
-            }
+#if defined(__aarch64__)
+    if (context) {
+        ucontext_t *uc = (ucontext_t *)context;
+        for (i = 0; i < 31; i++) {
+            length = snprintf(text, sizeof(text), "  x%02d=%p\n", i,
+                              (void *)(uintptr_t)uc->uc_mcontext.regs[i]);
+            CrashWrite(text);
         }
-        length = snprintf(text, sizeof(text), "  #%02d %p %s+0x%lx\n", i, (void *)address, name, offset);
+        length = snprintf(text, sizeof(text), "  sp=%p pc=%p pstate=%#llx\n",
+                          (void *)(uintptr_t)uc->uc_mcontext.sp, (void *)(uintptr_t)uc->uc_mcontext.pc,
+                          (unsigned long long)uc->uc_mcontext.pstate);
         CrashWrite(text);
-#else
-        length = snprintf(text, sizeof(text), "  #%02d %p\n", i, frames[i]);
-        CrashWrite(text);
+        CrashLogAddress("lr", 0, (uintptr_t)uc->uc_mcontext.regs[30]);
+    }
 #endif
+
+    CrashDumpMaps();
+
+    CrashUnwindState state = {0};
+    _Unwind_Backtrace(CrashUnwindFrame, &state);
+    if (state.count == 0) {
+        count = backtrace(frames, 64);
+        for (i = 0; i < count; i++)
+            CrashLogAddress("raw", i, (uintptr_t)frames[i]);
     }
 
-    length = snprintf(text, sizeof(text), "*** CRASH END base %p (port.log is the game folder's)\n", (void *)base);
+    length = snprintf(text, sizeof(text), "*** CRASH END base %p frames %d (port.log is the game folder's)\n",
+                      (void *)crashBase, state.count);
     CrashWrite(text);
     _exit(128 + signal);
 }
@@ -2276,6 +2467,7 @@ int main(int argc, char **argv)
 {
     bool8 firstRun = true;
     const bool multiplayer = PortMultiplayerMode() != 0;
+    PortLogInfo("game", "gtasa_main begin (multiplayer=%d argc=%d)", multiplayer ? 1 : 0, argc);
     RwV2d pos;
     uint32 lastState = ~0u;
     bool trace = getenv("GTASA_PORT_TRACE") != NULL;
@@ -2291,8 +2483,11 @@ int main(int argc, char **argv)
             return PortDiagnose();
 
     // the game's folder, before anything reads it (CFileMgr::Initialise takes the working directory)
-    if (!PortSelectDataDirectory(&argc, argv))
+    if (!PortSelectDataDirectory(&argc, argv)) {
+        PortLogError("game", "PortSelectDataDirectory failed");
         return 1;
+    }
+    PortLogInfo("game", "data directory selected");
 
     // The Android build is unmodded: the modloader is not initialised, so nothing
     // in GTA-SA/modloader/ can replace a game file. The desktop builds keep it.
@@ -2321,13 +2516,20 @@ int main(int argc, char **argv)
         sigaction(SIGFPE, &action, NULL);
         sigaction(SIGABRT, &action, NULL);
     }
+    PortLogInfo("game", "crash handler installed (SIGSEGV/SIGBUS/SIGFPE/SIGABRT)");
     PortHangWatchdogStart(DescribeGameForHang);
 
-    if (!PortWindowInitialise())
+    if (!PortWindowInitialise()) {
+        PortLogError("game", "PortWindowInitialise failed");
         return 1;
+    }
+    PortLogInfo("game", "window layer initialised");
 
-    if (RsEventHandler(rsINITIALIZE, NULL) == rsEVENTERROR)
+    if (RsEventHandler(rsINITIALIZE, NULL) == rsEVENTERROR) {
+        PortLogError("game", "rsINITIALIZE failed");
         return 1;
+    }
+    PortLogInfo("game", "runtime initialised");
 
     for (int i = 1; i < argc; i++)
         RsEventHandler(rsPREINITCOMMANDLINE, argv[i]);
@@ -2342,10 +2544,12 @@ int main(int argc, char **argv)
     PSGLOBAL(m_field0) = PortWindowCreate(RsGlobal.appName, RsGlobal.screenWidth, RsGlobal.screenHeight, false);
     // no window for the renderer (no GL path worked, or SDL can't make a Vulkan window): said, and out (#4745)
     if (!PSGLOBAL(m_field0)) {
+        PortLogError("game", "PortWindowCreate failed: %s", PortWindowLastError());
         PortRendererStartFailed(PortWindowLastError());
         RsEventHandler(rsTERMINATE, NULL);
         return 1;
     }
+    PortLogInfo("game", "window created %dx%d", RsGlobal.screenWidth, RsGlobal.screenHeight);
     // the window class's WM_SETCURSOR: no system cursor over the window (the menus draw their own)
     PortWindowShowCursor(false);
 
@@ -2438,8 +2642,14 @@ int main(int argc, char **argv)
                 windowAwaySince = 0;
             }
 
-            if (trace && gGameState != lastState)
-                fprintf(stderr, "game state %u\n", (unsigned)(lastState = gGameState));
+            if (gGameState != lastState) {
+                PortLogInfo("game", "state %u -> %u (frame %u, game time %u ms)", (unsigned)lastState,
+                            (unsigned)gGameState, (unsigned)CTimer::m_FrameCounter,
+                            (unsigned)CTimer::m_snTimeInMilliseconds);
+                if (trace)
+                    fprintf(stderr, "game state %u\n", (unsigned)gGameState);
+                lastState = gGameState;
+            }
 #if defined(__ANDROID__)
             // The on-screen pad follows the game: on foot, in a vehicle, or in a menu. Only changes cross into Java;
             // SDL_AndroidSendMessage posts them to GameActivity.onUnhandledMessage.
@@ -2481,6 +2691,7 @@ int main(int argc, char **argv)
             switch (gGameState) {
             case GS_START_UP:
                 if (multiplayer) {
+                    PortLogInfo("game", "multiplayer: skipping splashes and movies, going to GS_INIT_ONCE");
                     gGameState = GS_INIT_ONCE;
                     break;
                 }
@@ -2561,12 +2772,19 @@ int main(int argc, char **argv)
 
                 ReleaseVideoPlayer();
 
+                PortLogInfo("game", "GS_INIT_ONCE: CLoadingScreen::Init done");
                 CLoadingScreen::Init(true, false);
                 if (!multiplayer)
                     CLoadingScreen::DoPCTitleFadeIn();
-                if (!CGame::InitialiseEssentialsAfterRW())
+                PortLogInfo("game", "GS_INIT_ONCE: CGame::InitialiseEssentialsAfterRW begin");
+                if (!CGame::InitialiseEssentialsAfterRW()) {
+                    PortLogError("game", "GS_INIT_ONCE: InitialiseEssentialsAfterRW failed; quitting");
                     RsGlobal.quit = TRUE;
+                }
+                PortLogInfo("game", "GS_INIT_ONCE: CGame::InitialiseCoreDataAfterRW begin");
                 CGame::InitialiseCoreDataAfterRW();
+                PortLogInfo("game", "GS_INIT_ONCE: done, next state %s",
+                            multiplayer ? "GS_INIT_PLAYING_GAME" : "GS_INIT_FRONTEND");
                 gGameState = multiplayer ? GS_INIT_PLAYING_GAME : GS_INIT_FRONTEND;
                 break;
             case GS_INIT_FRONTEND:
@@ -2599,13 +2817,20 @@ int main(int argc, char **argv)
                     break;
                 // fall through, as osw.cpp's does
             case GS_INIT_PLAYING_GAME:
+                PortLogInfo("game", "GS_INIT_PLAYING_GAME: AudioEngine.StartLoadingTune begin");
                 AudioEngine.StartLoadingTune();
+                PortLogInfo("game", "GS_INIT_PLAYING_GAME: InitialiseGame begin");
                 InitialiseGame();
+                PortLogInfo("game", "GS_INIT_PLAYING_GAME: InitialiseGame done, multiplayer=%d player=%p",
+                            multiplayer ? 1 : 0, (void *)FindPlayerPed(0));
                 if (multiplayer)
                     StartMultiplayerPlayer();
+                PortLogInfo("game", "GS_INIT_PLAYING_GAME: setting GS_PLAYING_GAME");
                 gGameState = GS_PLAYING_GAME;
                 FrontEndMenuManager.m_MainMenu = false;
+                PortLogInfo("game", "GS_INIT_PLAYING_GAME: AudioEngine.InitialisePostLoading begin");
                 AudioEngine.InitialisePostLoading();
+                PortLogInfo("game", "GS_INIT_PLAYING_GAME: done");
                 // a test run's: $GTASA_PORT_FRAMELIMITER=0 or 1 sets the menu's frame limiter whatever the settings
                 // say, to measure with it off (#4654)
                 if (const char *limiter = getenv("GTASA_PORT_FRAMELIMITER"))
@@ -2687,5 +2912,7 @@ int main(int argc, char **argv)
     RsEventHandler(rsTERMINATE, NULL);
     PortWindowShutdown();
     CMemoryMgr::Shutdown();
+    PortLogInfo("game", "gtasa_main returning 0 (state=%u frame=%u)", (unsigned)gGameState,
+                (unsigned)CTimer::m_FrameCounter);
     return 0;
 }
