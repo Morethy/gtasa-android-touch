@@ -1,6 +1,7 @@
 #include "samp_client.h"
 
 #include "samp_protocol.h"
+#include "samp_tables.h"
 
 #include <arpa/inet.h>
 #include <netdb.h>
