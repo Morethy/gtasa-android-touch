@@ -106,6 +106,12 @@ void BitWriter::write_u32(uint32_t value) {
     write_u16(static_cast<uint16_t>((value >> 16) & 0xFFFF));
 }
 
+void BitWriter::write_float(float value) {
+    uint32_t bits = 0;
+    std::memcpy(&bits, &value, sizeof(bits));
+    write_u32(bits);
+}
+
 void BitWriter::write_bytes(const uint8_t* data, std::size_t size) {
     for (std::size_t index = 0; index < size; ++index)
         write_u8(data[index]);
@@ -382,6 +388,23 @@ std::vector<uint8_t> build_reliable(const std::vector<uint8_t>& payload, uint16_
         writer.write_bits(channel, 5);
         writer.write_u16(ordering);
     }
+    writer.write_bit(false);
+    writer.compressed_u16(static_cast<uint16_t>(payload.size() * 8));
+    writer.align();
+    writer.write_bytes(payload);
+    writer.align();
+    return writer.data();
+}
+
+std::vector<uint8_t> build_unreliable_sequenced(const std::vector<uint8_t>& payload,
+                                                uint16_t message, uint8_t channel,
+                                                uint16_t ordering) {
+    BitWriter writer;
+    writer.write_bit(false);
+    writer.write_u16(message);
+    writer.write_bits(kUnreliableSequenced, 4);
+    writer.write_bits(channel, 5);
+    writer.write_u16(ordering);
     writer.write_bit(false);
     writer.compressed_u16(static_cast<uint16_t>(payload.size() * 8));
     writer.align();

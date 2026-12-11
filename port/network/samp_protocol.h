@@ -45,6 +45,7 @@ public:
     void write_u8(uint8_t value);
     void write_u16(uint16_t value);
     void write_u32(uint32_t value);
+    void write_float(float value);
     void write_bytes(const uint8_t* data, std::size_t size);
     void write_bytes(const std::vector<uint8_t>& data);
     void compressed_u16(uint16_t value);
@@ -101,6 +102,9 @@ bool parse_datagram(const std::vector<uint8_t>& data, Datagram& out);
 std::vector<uint8_t> build_reliable(const std::vector<uint8_t>& payload, uint16_t message,
                                     bool ordered = false, uint8_t channel = 0,
                                     uint16_t ordering = 0);
+std::vector<uint8_t> build_unreliable_sequenced(const std::vector<uint8_t>& payload,
+                                                uint16_t message, uint8_t channel,
+                                                uint16_t ordering);
 std::vector<uint8_t> build_ack(const std::vector<uint16_t>& numbers);
 
 }  // namespace samp

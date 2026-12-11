@@ -49,6 +49,7 @@
 #include "Core/Pad.h"
 #include "Core/Main.h"
 #include "Core/player.h"
+#include "Peds/PlayerPed.h"
 #include "FrontEnd/Frontend.h"
 #include "FrontEnd/Radar.h"
 #include "Core/dma.h"
@@ -1874,6 +1875,42 @@ static int frameRate;
 
 extern "C" int PortFrameRate(void) { return __atomic_load_n(&frameRate, __ATOMIC_RELAXED); }
 
+#if defined(__ANDROID__)
+extern "C" void PortMultiplayerFrame(void);
+
+// The local player's movement for the multiplayer session (multiplayer_jni.cpp).
+// 12 floats: position, velocity, quaternion, health, armour.
+extern "C" int PortLocalPlayerSnapshot(float *out)
+{
+    if (!out || gGameState != GS_PLAYING_GAME)
+        return 0;
+
+    CPlayerPed *ped = FindPlayerPed(0);
+    if (!ped)
+        return 0;
+
+    const CVector &position = ped->GetPosition();
+    const CVector &velocity = ped->GetMoveSpeed();
+    const CVector forward = ped->GetForward();
+    const float heading = atan2f(-forward.x, forward.y);
+    const float half = heading * 0.5f;
+
+    out[0] = position.x;
+    out[1] = position.y;
+    out[2] = position.z;
+    out[3] = velocity.x;
+    out[4] = velocity.y;
+    out[5] = velocity.z;
+    out[6] = 0.0f;
+    out[7] = 0.0f;
+    out[8] = sinf(half);
+    out[9] = cosf(half);
+    out[10] = ped->GetHealth();
+    out[11] = ped->GetArmour();
+    return 1;
+}
+#endif
+
 static void SampleFrameRate()
 {
     static uint64 start;
@@ -2188,6 +2225,9 @@ int main(int argc, char **argv)
             }
 #endif
             SampleFrameRate();
+#if defined(__ANDROID__)
+            PortMultiplayerFrame();
+#endif
             switch (gGameState) {
             case GS_START_UP:
                 CLoadingScreen::LoadSplashes(true, false);

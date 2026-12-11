@@ -1,11 +1,14 @@
 #include "samp_client.h"
 #include "samp_protocol.h"
+#include "samp_session.h"
 #include "samp_tables.h"
 
+#include <chrono>
 #include <cstdint>
 #include <iostream>
 #include <stdexcept>
 #include <string>
+#include <thread>
 #include <vector>
 
 namespace {
@@ -70,9 +73,80 @@ int run_unit_tests() {
     return failures == 0 ? 0 : 1;
 }
 
+int run_session_test(const std::string& host, uint16_t port, const std::string& name) {
+    samp::Session session;
+    if (!session.start(host, port, name)) {
+        std::cerr << "SESSION_FAILED " << session.status() << '\n';
+        return 1;
+    }
+
+    bool spawned = false;
+    const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(30);
+    while (std::chrono::steady_clock::now() < deadline) {
+        const std::string status = session.status();
+        if (status.rfind("spawned:", 0) == 0) {
+            spawned = true;
+            break;
+        }
+        if (status.rfind("error:", 0) == 0)
+            break;
+        std::this_thread::sleep_for(std::chrono::milliseconds(100));
+    }
+
+    if (!spawned) {
+        std::cerr << "SESSION_FAILED " << session.status() << '\n';
+        session.stop();
+        return 1;
+    }
+
+    samp::PlayerState state;
+    state.position[0] = 0.0f;
+    state.position[1] = 0.0f;
+    state.position[2] = 3.0f;
+    state.velocity[0] = 0.0f;
+    state.velocity[1] = 0.0f;
+    state.velocity[2] = 0.0f;
+    state.rotation[3] = 1.0f;
+    state.health = 100.0f;
+    state.armour = 0.0f;
+    state.valid = true;
+    session.set_player_state(state);
+    session.send_chat("session probe");
+
+    std::this_thread::sleep_for(std::chrono::milliseconds(1500));
+    const std::string status = session.status();
+    if (!session.active() || status.rfind("error:", 0) == 0) {
+        std::cerr << "SESSION_FAILED " << status << '\n';
+        session.stop();
+        return 1;
+    }
+
+    std::cout << "SESSION_OK " << status << '\n';
+    session.stop();
+    return 0;
+}
+
 }  // namespace
 
 int main(int argc, char** argv) {
+    if (argc >= 2 && std::string(argv[1]) == "--session") {
+        if (argc < 4) {
+            std::cerr << "SESSION_FAILED usage\n";
+            return 1;
+        }
+        uint16_t port = 0;
+        try {
+            const int value = std::stoi(argv[3]);
+            if (value <= 0 || value > 65535)
+                throw std::out_of_range("port");
+            port = static_cast<uint16_t>(value);
+        } catch (...) {
+            std::cerr << "SESSION_FAILED invalid port\n";
+            return 1;
+        }
+        return run_session_test(argv[2], port, argc > 4 ? argv[4] : "SessionTest");
+    }
+
     if (argc < 3)
         return run_unit_tests();
 

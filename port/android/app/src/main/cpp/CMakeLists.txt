@@ -68,7 +68,7 @@ add_library(sampnet SHARED samp_jni.cpp)
 target_link_libraries(sampnet samp_net)
 
 # libmain.so: SDL_main + every game object. android.app.lib_name is "main".
-add_library(main SHARED main.c ${GTASA_CORE_OBJECTS})
+add_library(main SHARED main.c multiplayer_jni.cpp ${GTASA_CORE_OBJECTS})
 set_target_properties(main PROPERTIES LINKER_LANGUAGE CXX)
 
 target_compile_options(main PRIVATE -Wall -Wextra -O2)
@@ -82,6 +82,7 @@ target_link_libraries(main
     SDL2::SDL2
     openal
     gtasa_vorbis
+    samp_net
     OpenSLES
     android
     log

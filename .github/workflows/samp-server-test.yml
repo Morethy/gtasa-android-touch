@@ -99,11 +99,12 @@ jobs:
 
       - name: Build C++ join probe
         run: |
-          g++ -std=c++17 -O2 -Wall -Wextra -Werror -Iport/network \
+          g++ -std=c++17 -O2 -Wall -Wextra -Werror -Iport/network -pthread \
             port/network/samp_protocol.cpp \
             port/network/samp_auth.cpp \
             port/network/samp_tables.cpp \
             port/network/samp_client.cpp \
+            port/network/samp_session.cpp \
             port/network/samp_client_test.cpp \
             -o /tmp/samp_client_test
 
@@ -127,6 +128,12 @@ jobs:
           set -o pipefail
           timeout 90 /tmp/samp_client_test 127.0.0.1 7777 CppTest \
             2>&1 | tee .cache/openmp-server/cpp-probe.log
+
+      - name: Run persistent session probe
+        run: |
+          set -o pipefail
+          timeout 60 /tmp/samp_client_test --session 127.0.0.1 7777 SessionTest \
+            2>&1 | tee .cache/openmp-server/session-probe.log
 
       - name: Network trace
         if: always()

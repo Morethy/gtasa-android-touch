@@ -8,14 +8,20 @@ import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
 import android.app.AlertDialog;
+import android.text.InputType;
+import android.text.TextUtils;
 import android.view.Gravity;
 import android.view.KeyEvent;
+import android.view.View;
 import android.view.ViewGroup;
 import android.view.WindowManager;
+import android.widget.EditText;
 import android.widget.RelativeLayout;
 import android.widget.TextView;
 
 import org.libsdl.app.SDLActivity;
+
+import java.util.ArrayList;
 
 /**
  * SDL's activity with the on-screen gamepad on top. The launcher (GateActivity)
@@ -29,7 +35,15 @@ public class GameActivity extends SDLActivity {
     private AlertDialog missionDialog;
     private boolean missionDialogAnswered;
 
+    private TextView mpStatusView;
+    private TextView mpChatView;
+    private TextView mpChatButton;
+    private boolean multiplayerConfigured;
+    private String lastMultiplayerStatus = "";
+    private final ArrayList<String> multiplayerChat = new ArrayList<String>();
+
     private final Handler fpsHandler = new Handler(Looper.getMainLooper());
+    private final Handler mpHandler = new Handler(Looper.getMainLooper());
     private final Runnable fpsTick = new Runnable() {
         @Override
         public void run() {
@@ -42,6 +56,25 @@ public class GameActivity extends SDLActivity {
                 }
             }
             fpsHandler.postDelayed(this, 1000);
+        }
+    };
+
+    private final Runnable mpTick = new Runnable() {
+        @Override
+        public void run() {
+            if (mpStatusView != null) {
+                String status = nativeMultiplayerStatus();
+                if (!status.equals(lastMultiplayerStatus)) {
+                    lastMultiplayerStatus = status;
+                    mpStatusView.setText(describeMultiplayerStatus(status));
+                }
+            }
+            String events = nativeMultiplayerPoll();
+            if (!events.isEmpty()) {
+                for (String event : events.split("\n"))
+                    handleMultiplayerEvent(event);
+            }
+            mpHandler.postDelayed(this, 500);
         }
     };
 
@@ -87,6 +120,169 @@ public class GameActivity extends SDLActivity {
             fpsView.setGravity(Gravity.START);
             mLayout.addView(fpsView, params);
         }
+
+        setupMultiplayer(prefs);
+    }
+
+    private void setupMultiplayer(SharedPreferences prefs) {
+        if (mLayout == null)
+            return;
+
+        String host = prefs.getString(LauncherSettings.KEY_SERVER_HOST,
+                LauncherSettings.DEFAULT_SERVER_HOST).trim();
+        if (host.isEmpty())
+            return;
+
+        int port = prefs.getInt(LauncherSettings.KEY_SERVER_PORT,
+                LauncherSettings.DEFAULT_SERVER_PORT);
+        String name = prefs.getString(LauncherSettings.KEY_PLAYER_NAME,
+                LauncherSettings.DEFAULT_PLAYER_NAME).trim();
+        if (name.isEmpty())
+            name = LauncherSettings.DEFAULT_PLAYER_NAME;
+
+        multiplayerConfigured = true;
+        float density = getResources().getDisplayMetrics().density;
+
+        mpStatusView = new TextView(this);
+        mpStatusView.setText("MP: CONNECTING");
+        mpStatusView.setTextColor(0xFFF3D27A);
+        mpStatusView.setTextSize(12);
+        mpStatusView.setTypeface(Typeface.MONOSPACE, Typeface.BOLD);
+        mpStatusView.setShadowLayer(2f, 0f, 0f, Color.BLACK);
+        mpStatusView.setSingleLine(true);
+        mpStatusView.setEllipsize(TextUtils.TruncateAt.END);
+        mpStatusView.setMaxWidth((int) (190 * density));
+        mpStatusView.setPadding((int) (7 * density), (int) (2 * density),
+                (int) (7 * density), (int) (2 * density));
+        GradientDrawable statusBackground = new GradientDrawable();
+        statusBackground.setColor(0x99101418);
+        statusBackground.setCornerRadius(5 * density);
+        statusBackground.setStroke((int) Math.max(1, density), 0x66F3D27A);
+        mpStatusView.setBackground(statusBackground);
+        mpStatusView.setId(View.generateViewId());
+
+        int statusTop = (int) ((fpsView != null ? 34 : 6) * density);
+        RelativeLayout.LayoutParams statusParams = new RelativeLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        statusParams.addRule(RelativeLayout.ALIGN_PARENT_TOP);
+        statusParams.addRule(RelativeLayout.ALIGN_PARENT_LEFT);
+        statusParams.leftMargin = (int) (8 * density);
+        statusParams.topMargin = statusTop;
+        mLayout.addView(mpStatusView, statusParams);
+
+        mpChatButton = new TextView(this);
+        mpChatButton.setText("CHAT");
+        mpChatButton.setTextColor(0xFFF3D27A);
+        mpChatButton.setTextSize(12);
+        mpChatButton.setTypeface(Typeface.MONOSPACE, Typeface.BOLD);
+        mpChatButton.setGravity(Gravity.CENTER);
+        mpChatButton.setMinHeight((int) (44 * density));
+        mpChatButton.setPadding((int) (10 * density), 0, (int) (10 * density), 0);
+        mpChatButton.setContentDescription("Open multiplayer chat");
+        GradientDrawable chatButtonBackground = new GradientDrawable();
+        chatButtonBackground.setColor(0x99101418);
+        chatButtonBackground.setCornerRadius(5 * density);
+        chatButtonBackground.setStroke((int) Math.max(1, density), 0x99F3D27A);
+        mpChatButton.setBackground(chatButtonBackground);
+        mpChatButton.setOnClickListener(view -> showChatDialog());
+        RelativeLayout.LayoutParams buttonParams = new RelativeLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, (int) (44 * density));
+        buttonParams.addRule(RelativeLayout.ALIGN_PARENT_TOP);
+        buttonParams.addRule(RelativeLayout.RIGHT_OF, mpStatusView.getId());
+        buttonParams.leftMargin = (int) (6 * density);
+        buttonParams.topMargin = statusTop;
+        mLayout.addView(mpChatButton, buttonParams);
+
+        mpChatView = new TextView(this);
+        mpChatView.setTextColor(0xFFE8ECEE);
+        mpChatView.setTextSize(12);
+        mpChatView.setTypeface(Typeface.DEFAULT);
+        mpChatView.setShadowLayer(2f, 0f, 0f, Color.BLACK);
+        mpChatView.setMaxLines(6);
+        mpChatView.setPadding((int) (8 * density), (int) (6 * density),
+                (int) (8 * density), (int) (6 * density));
+        GradientDrawable chatBackground = new GradientDrawable();
+        chatBackground.setColor(0x99101418);
+        chatBackground.setCornerRadius(6 * density);
+        chatBackground.setStroke((int) Math.max(1, density), 0x55F3D27A);
+        mpChatView.setBackground(chatBackground);
+        mpChatView.setVisibility(View.GONE);
+        RelativeLayout.LayoutParams chatParams = new RelativeLayout.LayoutParams(
+                (int) (getResources().getDisplayMetrics().widthPixels * 0.68f),
+                ViewGroup.LayoutParams.WRAP_CONTENT);
+        chatParams.addRule(RelativeLayout.ALIGN_PARENT_TOP);
+        chatParams.addRule(RelativeLayout.ALIGN_PARENT_LEFT);
+        chatParams.leftMargin = (int) (8 * density);
+        chatParams.topMargin = statusTop + (int) (52 * density);
+        mLayout.addView(mpChatView, chatParams);
+
+        nativeStartMultiplayer(host, port, name);
+    }
+
+    private String describeMultiplayerStatus(String status) {
+        if (status.equals("connecting"))
+            return "MP: CONNECTING";
+        if (status.startsWith("joined:"))
+            return "MP: PLAYER " + status.substring(7);
+        if (status.startsWith("spawned:"))
+            return "MP: PLAYER " + status.substring(8);
+        if (status.startsWith("error:"))
+            return "MP: " + status.substring(6);
+        if (status.equals("offline"))
+            return "MP: OFFLINE";
+        return "MP: " + status;
+    }
+
+    private void handleMultiplayerEvent(String event) {
+        if (event.startsWith("chat:")) {
+            int tab = event.indexOf('\t');
+            if (tab >= 0)
+                appendMultiplayerChat("[" + event.substring(5, tab) + "] " +
+                        event.substring(tab + 1));
+        } else if (event.startsWith("system:")) {
+            appendMultiplayerChat(event.substring(7));
+        }
+    }
+
+    private void appendMultiplayerChat(String line) {
+        if (mpChatView == null || line.isEmpty())
+            return;
+        multiplayerChat.add(line);
+        while (multiplayerChat.size() > 6)
+            multiplayerChat.remove(0);
+        StringBuilder text = new StringBuilder();
+        for (int index = 0; index < multiplayerChat.size(); ++index) {
+            if (index > 0)
+                text.append('\n');
+            text.append(multiplayerChat.get(index));
+        }
+        mpChatView.setText(text.toString());
+        mpChatView.setVisibility(View.VISIBLE);
+    }
+
+    private void showChatDialog() {
+        if (!multiplayerConfigured)
+            return;
+
+        final EditText input = new EditText(this);
+        input.setSingleLine(true);
+        input.setHint("Message");
+        input.setInputType(InputType.TYPE_CLASS_TEXT);
+
+        AlertDialog dialog = new AlertDialog.Builder(this)
+                .setTitle("Multiplayer chat")
+                .setView(input)
+                .setPositiveButton("Send", (view, which) -> {
+                    String message = input.getText().toString().trim();
+                    if (!message.isEmpty())
+                        nativeSendChat(message);
+                })
+                .setNegativeButton("Cancel", null)
+                .create();
+        dialog.show();
+        dialog.getWindow().setSoftInputMode(
+                WindowManager.LayoutParams.SOFT_INPUT_STATE_VISIBLE);
+        input.requestFocus();
     }
 
     @Override
@@ -98,6 +294,7 @@ public class GameActivity extends SDLActivity {
         // still bound to the destroyed surface is what made the game come back black.
         nativeSetPaused(true);
         fpsHandler.removeCallbacks(fpsTick);
+        mpHandler.removeCallbacks(mpTick);
         super.onPause();
     }
 
@@ -109,11 +306,17 @@ public class GameActivity extends SDLActivity {
             fpsHandler.removeCallbacks(fpsTick);
             fpsHandler.postDelayed(fpsTick, 1000);
         }
+        if (multiplayerConfigured) {
+            mpHandler.removeCallbacks(mpTick);
+            mpHandler.postDelayed(mpTick, 500);
+        }
     }
 
     @Override
     protected void onDestroy() {
         fpsHandler.removeCallbacks(fpsTick);
+        mpHandler.removeCallbacks(mpTick);
+        nativeStopMultiplayer();
         super.onDestroy();
     }
 
@@ -198,6 +401,16 @@ public class GameActivity extends SDLActivity {
     private static native void nativeMissionSkip();
 
     private static native void nativeMissionDismiss();
+
+    private static native void nativeStartMultiplayer(String host, int port, String name);
+
+    private static native void nativeStopMultiplayer();
+
+    private static native String nativeMultiplayerStatus();
+
+    private static native String nativeMultiplayerPoll();
+
+    private static native void nativeSendChat(String message);
 
     @Override
     public void onWindowFocusChanged(boolean hasFocus) {
