@@ -55,6 +55,7 @@
 #include "Core/Pad.h"
 #include "Core/Main.h"
 #include "Core/player.h"
+#include "Core/World.h"
 #include "Peds/PlayerPed.h"
 #include "Peds/PedIntelligence.h"
 #include "Task/TaskPlayer.h"
