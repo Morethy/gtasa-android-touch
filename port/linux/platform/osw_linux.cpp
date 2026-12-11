@@ -31,7 +31,6 @@
 
 #include "../../debug_log.h"
 
-#include <chrono>
 #include <execinfo.h>
 #include <fcntl.h>
 #include <math.h>
@@ -1899,14 +1898,16 @@ extern "C" int PortMultiplayerMode(void)
     return value && value[0] && strcmp(value, "0") != 0;
 }
 
+static long long PortMilliseconds()
+{
+    struct timespec now;
+    clock_gettime(CLOCK_MONOTONIC, &now);
+    return (long long)now.tv_sec * 1000LL + (long long)(now.tv_nsec / 1000000L);
+}
+
 static void StartMultiplayerPlayer()
 {
-    const auto started = std::chrono::steady_clock::now();
-    auto elapsed_ms = [&]() {
-        return std::chrono::duration_cast<std::chrono::milliseconds>(
-                   std::chrono::steady_clock::now() - started)
-            .count();
-    };
+    const long long started = PortMilliseconds();
 
     PortLogInfo("game", "StartMultiplayerPlayer begin state=%u frame=%u player0=%p", (unsigned)gGameState,
                 (unsigned)CTimer::m_FrameCounter, (void *)FindPlayerPed(0));
@@ -1925,7 +1926,7 @@ static void StartMultiplayerPlayer()
                                         STRFLAG_DONTDELETE | STRFLAG_FORCE_LOAD | STRFLAG_PRIORITY_LOAD);
         CStreaming::LoadAllRequestedModels(true);
         PortLogInfo("game", "multiplayer: LoadAllRequestedModels(player) done after %lld ms loaded=%d",
-                    (long long)elapsed_ms(), (int)CStreaming::HasModelLoaded(0));
+                    (long long)(PortMilliseconds() - started), (int)CStreaming::HasModelLoaded(0));
     }
     if (!CStreaming::HasModelLoaded(0)) {
         PortLogWarn("game", "multiplayer: player model 0 did not load");
@@ -1937,7 +1938,7 @@ static void StartMultiplayerPlayer()
     CPlayerPed::SetupPlayerPed(0);
     CPlayerPed *ped = FindPlayerPed(0);
     PortLogInfo("game", "multiplayer: SetupPlayerPed returned ped=%p after %lld ms", (void *)ped,
-                (long long)elapsed_ms());
+                (long long)(PortMilliseconds() - started));
     if (!ped) {
         PortLogWarn("game", "multiplayer: SetupPlayerPed failed");
         fprintf(stderr, "multiplayer: SetupPlayerPed failed\n");
@@ -1974,14 +1975,14 @@ static void StartMultiplayerPlayer()
     TheCamera.SetCameraDirectlyBehindForFollowPed_CamOnAString();
     PortLogInfo("game", "multiplayer: CStreaming::LoadScene(%.2f %.2f %.2f) begin", spawn.x, spawn.y, spawn.z);
     CStreaming::LoadScene(spawn);
-    PortLogInfo("game", "multiplayer: CStreaming::LoadScene done after %lld ms", (long long)elapsed_ms());
+    PortLogInfo("game", "multiplayer: CStreaming::LoadScene done after %lld ms", (long long)(PortMilliseconds() - started));
 
     // No front end ran, so do its new-game fade: black now, then in over two seconds.
     TheCamera.SetFadeColour(0, 0, 0);
     TheCamera.Fade(0.0f, CCamera::FADE_OUT);
     TheCamera.ProcessFade();
     TheCamera.Fade(2.0f, CCamera::FADE_IN);
-    PortLogInfo("game", "StartMultiplayerPlayer done in %lld ms", (long long)elapsed_ms());
+    PortLogInfo("game", "StartMultiplayerPlayer done in %lld ms", (long long)(PortMilliseconds() - started));
 }
 
 #if defined(__ANDROID__)
