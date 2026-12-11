@@ -18,8 +18,12 @@ Last updated: 2026-12-11
 
 - Repo: `/root/gtasa-touch-controls` (GitHub `Morethy/gtasa-android-touch`).
 - Branch: `samp-server-ci`.
-- Working tree: `1.1.6`, `versionCode 29`, `PORT_VERSION "1.1.6-touch"` (camera crash fix + join-denial logging; build pending).
-- Last delivered APK: `/sdcard/GTA-SA-Port-1.1.5-touch.apk`.
+- Working tree: `1.1.6`, `versionCode 29`, `PORT_VERSION "1.1.6-touch"` (camera crash fix + join-denial logging).
+- Delivered APK: `/sdcard/GTA-SA-Port-1.1.6-touch.apk`.
+  - SHA-256: `0c9b75af8be24394005656a92ebb68d8d3c18ffe485cdd3397bee8db96157e67`
+  - CI run `48760088562`; protocol test run `48760059219`; signed APK verification passed locally.
+  - Verified the APK contains `1.1.6-touch`, `server denied connection: reason=...`, and the `libsampnet` join logging.
+- Previous 1.1.5 diagnostic APK: `/sdcard/GTA-SA-Port-1.1.5-touch.apk`.
   - SHA-256: `bb084aa67e917956fed48620d10aab62eb2ac661b6e73096b0dffbdaa4c607d7`
   - CI run `48754400153`; signed APK verification passed in CI.
 - Last 1.1.4 APK: `/sdcard/GTA-SA-Port-1.1.4-touch.apk`.
@@ -140,7 +144,8 @@ Last updated: 2026-12-11
 - Diagnostic logging implemented and delivered as 1.1.5: shared logger, crash-handler symbolization/registers/unwind, startup and state checkpoints, packet-level network logs, JNI/Java lifecycle logs; version bumped to `1.1.5` / `versionCode 28`.
 - First CI run of 1.1.5 failed: `osw_linux.cpp` is built as `gnu++98`, so the new `std::chrono`/lambda timing did not compile; replaced with `clock_gettime(CLOCK_MONOTONIC)` helpers. Second run (`48754400153`) succeeded.
 - `port/network/CMakeLists.txt`, the Android CMake and the CI test build carry the `port/` include path for `debug_log.h`.
-- 1.1.6 changes (unbuilt at the time of writing):
+- 1.1.6 built: CI run `48760088562` succeeded; protocol test `48760059219` succeeded; APK delivered and signature-verified locally.
+- 1.1.6 changes:
   - `src/Game/Core/Game.cpp`: skip `TheCamera.Process()` in MP in `CGame::Initialise` and `CGame::ReInitGameObjectVariables`, fixing the null-player crash.
   - `samp_session.cpp`: handle RPC 130, log the denial reason and join token/challenge.
   - `samp_client.cpp`: remove the separate 5 s post-join cutoff (use the full 30 s timeout), handle RPC 130, log the join token/challenge.
@@ -151,7 +156,7 @@ Last updated: 2026-12-11
 ### Status
 
 - 1.1.5 diagnostic logging is delivered and the returned `port.log` proved two things: the startup crash is a null-player camera update, and the server denies the join with RPC 130 before packet 32.
-- The 1.1.6 crash fix and denial logging are in the working tree and compile locally; the Android/CI build is next.
+- 1.1.6 is built, signed, verified and copied to `/sdcard/GTA-SA-Port-1.1.6-touch.apk`; awaiting a device run.
 - Game-session denial reason is still unknown until the 1.1.6 log; possible reasons are version mismatch, bad name, or no player slot.
 - Launcher join test no longer has the 5 s post-join cutoff; it waits up to the caller's 30 s and reports RPC 130 reasons.
 
@@ -166,8 +171,8 @@ Last updated: 2026-12-11
 
 ### Immediate next actions
 
-1. Build 1.1.6 via CI, download it, verify the signature, and copy it to `/sdcard`.
-2. Run `TEST SERVER` first: it now logs the RPC 130 denial reason without starting the game.
+1. Install/update to `/sdcard/GTA-SA-Port-1.1.6-touch.apk`.
+2. Clear `port.log`, run `TEST SERVER`: it now logs the RPC 130 denial reason without starting the game.
 3. Run `JOIN SERVER` to confirm the startup crash is gone and collect the new `port.log`.
 4. Use the denial reason:
    - `1 version mismatch`: compare our token/challenge and protocol 4057 with the probe; check the server's `network.allow_037_clients` and artwork settings.
