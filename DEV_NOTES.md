@@ -18,11 +18,12 @@ Last updated: 2026-12-11
 
 - Repo: `/root/gtasa-touch-controls` (GitHub `Morethy/gtasa-android-touch`).
 - Branch: `samp-server-ci`.
-- Working tree: `1.1.8`, `versionCode 31`, `PORT_VERSION "1.1.8-touch"` (dialog responses, skins/world state, no SP world systems, SA-MP chat/dialog UI).
-- Last delivered APK: `/sdcard/GTA-SA-Port-1.1.7-touch.apk`.
-  - SHA-256: `943dc1a3fd71f78419c6035aef89aad3efef0d8304c10a139340b8d24e0d85dc`
-  - CI run `48763352226`; protocol test run `48763325224`; signed APK verification passed locally.
-  - Verified the APK contains `1.1.7-touch` and `server denied connection: reason=...` in both `libmain` and `libsampnet`.
+- Working tree: `1.1.9`, `versionCode 32`, `PORT_VERSION "1.1.9-touch"` (SA-MP special skins, ped-model guards, dialog responses, skins/world state, no SP world systems, SA-MP chat/dialog UI).
+- Last delivered APK: `/sdcard/GTA-SA-Port-1.1.9-touch.apk`.
+  - SHA-256: `d823b198380f714fc5075f23f3a6614c645cc27438764d936c4ea4ba5468f622`
+  - CI run `48785757250`; 12,316,605 bytes; V2 signer `CN=GTA SA Port Touch, O=Morethy, C=US`; local protocol unit test `UNIT_OK`.
+  - Verified the APK contains `1.1.9-touch`, `bbthin`, `local skin: special model ...`, and `local skin: model %d applied for skin %d` in `libmain.so`.
+- Previous 1.1.8 APK: `/sdcard/GTA-SA-Port-1.1.8-touch.apk`, SHA-256 `b7d397d85f75659fca28177297e86de7d944a3c72ef0239f06641755cdb1cab6`, CI `48780477196`.
 - Superseded 1.1.6 build (CI `48760088562`): the first RPC 130 implementation could overwrite the denial status with `cannot send ack` after `finish()` closed the socket. 1.1.7 returns from the session loop as soon as the denial closes it.
 - Previous 1.1.5 diagnostic APK: `/sdcard/GTA-SA-Port-1.1.5-touch.apk`.
   - SHA-256: `bb084aa67e917956fed48620d10aab62eb2ac661b6e73096b0dffbdaa4c607d7`
@@ -99,6 +100,16 @@ Last updated: 2026-12-11
 - `StartMultiplayerPlayer()` never ran in 1.1.4/1.1.5 because `InitialiseGame()` crashed before returning.
 - Fix applied: `CGame::Initialise` and `CGame::ReInitGameObjectVariables` now run `TheCamera.Process()` only when `!PortMultiplayerMode()`. The player is created by `StartMultiplayerPlayer()` after `InitialiseGame()` and the camera processes on subsequent game frames.
 
+### Confirmed: class skin 4 crashed on a null ped model
+
+- 1.1.8 device run: registration/login dialogs were answered, then RPC 68 arrived with `skin=4`.
+- The world-state log showed `skin=4`; the next frame crashed with `signal 11 (SEGV_MAPERR) fault 0xe`.
+- Backtrace: `CBaseModelInfo::GetTexDictionary()` (`BaseModelInfo.h:168`) inlined in `CStreaming::RequestModel` (`streaming.cpp:808`), called by `EnsurePedModelLoaded` (`osw_linux.cpp:2075`), called by `ApplyLocalSkin` (`osw_linux.cpp:2104`).
+- Root cause: SA-MP skin 4 is the special model `bbthin`, not ped ID 4. `peds.ide` has no ID 4, so `CModelInfo::GetModelInfo(4)` is null and `RequestModel(4)` dereferences it.
+- `RequestSpecialModel(index, ...)` also assumes `GetModelInfo(index)` is non-null, so it cannot be called directly with ID 4.
+- Fix in 1.1.9: map special SA-MP skins (`truth`, `maccer`, `bbthin`, etc.) to `MODEL_SPECIAL01` and load them with `RequestSpecialChar`; guard every normal ped request with `CModelInfo::GetModelInfo` plus `GetModelType() == MI_TYPE_PED`; fall back to `MODEL_MALE01` when a model is missing.
+- The special models and TXDs exist in `gta3.img` (`bbthin.dff`/`bbthin.txd` and the other special skins), so the special-slot path has assets to load.
+
 ### Confirmed: RPC 130 is a server connection denial
 
 - 1.1.5 session log order after the ClientJoin:
@@ -155,6 +166,7 @@ Last updated: 2026-12-11
   - Java: `SampChatView` (outlined, 10 lines, 10 s fade), hidden `EditText` chat input, `SampDialogView` overlay, dialog polling and RPC 62 submission; `adjustResize` for the keyboard.
   - Live host probe against `svr.alphasamp.ir:7777` decoded the real RPC 61 login dialog: `id=2 style=1 title={ed974c}Register buttons=Next/Cancel body=372 bytes` (body is the Persian registration prompt). The client queued and sent RPC 62 (`response=0`), and the server closed the session, as expected for a cancelled registration. This confirms the Huffman decoder, dialog layout and RPC 62 path against a real server.
   - Version `1.1.8` / `versionCode 31`; host tests pass; built and signature-verified.
+- 1.1.9 built and delivered: commit `afaa3c4ba`; CI `48785757250` succeeded. APK `/sdcard/GTA-SA-Port-1.1.9-touch.apk`, SHA-256 `d823b198380f714fc5075f23f3a6614c645cc27438764d936c4ea4ba5468f622`, 12,316,605 bytes, V2 signer `CN=GTA SA Port Touch, O=Morethy, C=US` (`ceef78e5...c41587`). It maps SA-MP special skin IDs to the engine's ten `MODEL_SPECIAL01` slots via `CStreaming::RequestSpecialChar`, validates `CModelInfo::GetModelInfo`/`MI_TYPE_PED` before requesting a ped model, and falls back to `MODEL_MALE01` instead of dereferencing a null model info. Local protocol unit test: `UNIT_OK`.
 - 1.1.7 changes:
   - `src/Game/Core/Game.cpp`: skip `TheCamera.Process()` in MP in `CGame::Initialise` and `CGame::ReInitGameObjectVariables`, fixing the null-player crash.
   - `samp_session.cpp`: handle RPC 130, log the denial reason and join token/challenge; return from the session loop immediately after `finish()` closes the socket, so the denial status is not replaced by `cannot send ack`.
@@ -167,13 +179,16 @@ Last updated: 2026-12-11
 
 - 1.1.5 diagnostic logging is delivered and the returned `port.log` proved two things: the startup crash is a null-player camera update, and the server denies the join with RPC 130 before packet 32.
 - 1.1.7 is delivered; the device log showed session 0 joined and spawned (skin 170), and session 1 received the alphasamp login dialog (RPC 61) but was kicked because the client could not answer it.
-- 1.1.8 is built: CI `48780477196` and protocol test `48780448673` succeeded. It implements the login dialog response path, server skin/world state, and removes SP population/entry-exit systems. A host probe decoded the alphasamp registration dialog and sent RPC 62; awaiting the device run.
-- Invisible CJ is expected to be fixed by applying the server skin and clearing `m_pSkinTexture` for non-zero skins; still to be confirmed on the device.
+- 1.1.8 reached the alphasamp registration/login flow on the device, then crashed after RPC 68 spawn with class skin `4` (`bbthin`); the crash was a null `CModelInfo::GetModelInfo(4)` in `CStreaming::RequestModel`.
+- 1.1.9 fixes that path: SA-MP special skins are loaded into `MODEL_SPECIAL01` through `CStreaming::RequestSpecialChar`, and all ped-model requests now check for a valid `MI_TYPE_PED` model info and fall back to `MODEL_MALE01`.
+- 1.1.9 is built and delivered; awaiting a device run after installing `/sdcard/GTA-SA-Port-1.1.9-touch.apk`.
+- Remote players with special skins still fall back to `MODEL_MALE01`; only the local player's special skin uses slot 0. Extend the special-slot allocator if remote special skins are needed.
+- Invisible CJ is expected to be fixed by applying the server skin and clearing `m_pSkinTexture` for non-zero skins; confirmed for normal skins, special-skin rendering still to be confirmed on the device.
 - Launcher join test no longer has the 5 s post-join cutoff; it waits up to the caller's 30 s and reports RPC 130 reasons.
 
-### Log capture steps (1.1.8)
+### Log capture steps (1.1.9)
 
-1. Install `GTA-SA-Port-1.1.8-touch.apk`.
+1. Install `GTA-SA-Port-1.1.9-touch.apk`.
 2. Clear the old log: `: > /sdcard/GTASA.z2p/port.log` (or delete `port.log` in the game folder).
 3. Optional device-side logcat clear: `adb logcat -c` (if adb is available).
 4. Launch the app, use `TEST SERVER`, then `JOIN SERVER`, and let it crash or show `server closed`.
@@ -182,11 +197,12 @@ Last updated: 2026-12-11
 
 ### Immediate next actions
 
-1. Install/update `/sdcard/GTA-SA-Port-1.1.8-touch.apk` (already built; CI `48780477196`).
+1. Install/update `/sdcard/GTA-SA-Port-1.1.9-touch.apk` (already built; CI `48785757250`).
 2. Clear `port.log`, join the alphasamp server, and check:
-   - `RPC 61 dialog ... body=...` decodes the real login dialog (already reproduced on the host: `id=2 style=1 title=Register body=372`).
+   - `RPC 61 dialog ... body=...` decodes the real login dialog.
    - `RPC 62 dialog response ...` is sent after pressing Login/Register.
-   - `world update ... skin=...` and `local skin: model ... applied` appear.
+   - The RPC 68 spawn with `skin=4` is followed by `local skin: model 290 applied for skin 4`, not a crash.
+   - Other special skins use `local skin: special model ...`; invalid models log the fallback and do not crash.
    - No `CPopulation` NPCs or yellow entry-exit markers remain.
 3. If the dialog body is garbled, compare the Huffman decoder against the raw RPC 61 payload; if the server uses a custom model (DL), add the missing `CustomModelID` fields for RPC 68/128.
 4. Keep this file updated with the device result; if this build is good, remove the temporary `svr.alphasamp.ir` live-probe artifact notes and tag the release.
