@@ -24,7 +24,7 @@ jobs:
         run: |
           sudo dpkg --add-architecture i386
           sudo apt-get update
-          sudo apt-get install -y libc6:i386 libstdc++6:i386 libatomic1:i386 libgcc-s1:i386
+          sudo apt-get install -y libc6:i386 libstdc++6:i386 libatomic1:i386 libgcc-s1:i386 strace
 
       - name: Restore server bundle
         id: server-cache
@@ -79,7 +79,7 @@ jobs:
         run: |
           set -euo pipefail
           cd .cache/openmp-server
-          ./omp-server > server.out 2>&1 &
+          strace -f -e trace=network -s 256 -o server.strace ./omp-server > server.out 2>&1 &
           echo $! > server.pid
           for _ in $(seq 1 30); do
             grep -q "Legacy Network started" server.out && break
@@ -87,6 +87,8 @@ jobs:
           done
           grep -q "Legacy Network started" server.out
           tail -20 server.out
+          ss -lunp || true
+          ps -eo pid,stat,args | grep server || true
 
       - name: Fetch auth table source
         run: |
@@ -98,14 +100,15 @@ jobs:
         run: |
           python3 - <<'PY'
           import socket
-          s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
-          s.settimeout(2)
-          for packet in (bytes([24, 0, 0]), bytes([24, 0x69, 0x69])):
-              s.sendto(packet, ("127.0.0.1", 7777))
-              try:
-                  print(packet.hex(), s.recvfrom(2048))
-              except Exception as error:
-                  print(packet.hex(), error)
+          for host in ("127.0.0.1", "0.0.0.0"):
+              s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+              s.settimeout(2)
+              for packet in (bytes([24, 0, 0]), bytes([24, 0x69, 0x69])):
+                  s.sendto(packet, (host, 7777))
+                  try:
+                      print(host, packet.hex(), s.recvfrom(2048))
+                  except Exception as error:
+                      print(host, packet.hex(), error)
           PY
 
       - name: Run join probe
@@ -113,9 +116,16 @@ jobs:
           SAMPRakNet=/tmp/openmp-src/lib/RakNet/SAMPRakNet.cpp \
             timeout 90 python3 tools/samp_probe.py 127.0.0.1 7777
 
+      - name: Network trace
+        if: always()
+        run: |
+          grep -aE 'BIND|bind|SENDTO|RECVFROM|sendto|recvfrom|SOCKET|socket' .cache/openmp-server/server.strace | tail -80 || true
+
       - name: Server log
         if: always()
-        run: tail -100 .cache/openmp-server/server.out || true
+        run: |
+          grep -aiE 'cookie|connection|blocking|legacy' .cache/openmp-server/server.out | tail -40 || true
+          tail -20 .cache/openmp-server/server.out || true
 
       - name: Upload server bundle
         if: always()
