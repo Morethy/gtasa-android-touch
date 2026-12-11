@@ -16,13 +16,13 @@ import android.view.KeyEvent;
 import android.view.View;
 import android.view.ViewGroup;
 import android.view.WindowManager;
+import android.view.inputmethod.EditorInfo;
+import android.view.inputmethod.InputMethodManager;
 import android.widget.EditText;
 import android.widget.RelativeLayout;
 import android.widget.TextView;
 
 import org.libsdl.app.SDLActivity;
-
-import java.util.ArrayList;
 
 /**
  * SDL's activity with the on-screen gamepad on top. The launcher (GateActivity)
@@ -39,11 +39,13 @@ public class GameActivity extends SDLActivity {
     private boolean missionDialogAnswered;
 
     private TextView mpStatusView;
-    private TextView mpChatView;
+    private SampChatView mpChatView;
     private TextView mpChatButton;
+    private EditText mpChatInput;
+    private SampDialogView dialogView;
+    private long lastDialogGeneration = -1;
     private boolean multiplayerConfigured;
     private String lastMultiplayerStatus = "";
-    private final ArrayList<String> multiplayerChat = new ArrayList<String>();
 
     private final Handler fpsHandler = new Handler(Looper.getMainLooper());
     private final Handler mpHandler = new Handler(Looper.getMainLooper());
@@ -78,6 +80,7 @@ public class GameActivity extends SDLActivity {
                 for (String event : events.split("\n"))
                     handleMultiplayerEvent(event);
             }
+            pollMultiplayerDialog();
             mpHandler.postDelayed(this, 500);
         }
     };
@@ -213,7 +216,7 @@ public class GameActivity extends SDLActivity {
         chatButtonBackground.setCornerRadius(5 * density);
         chatButtonBackground.setStroke((int) Math.max(1, density), 0x99F3D27A);
         mpChatButton.setBackground(chatButtonBackground);
-        mpChatButton.setOnClickListener(view -> showChatDialog());
+        mpChatButton.setOnClickListener(view -> toggleChatInput());
         RelativeLayout.LayoutParams buttonParams = new RelativeLayout.LayoutParams(
                 ViewGroup.LayoutParams.WRAP_CONTENT, (int) (44 * density));
         buttonParams.addRule(RelativeLayout.ALIGN_PARENT_TOP);
@@ -222,28 +225,43 @@ public class GameActivity extends SDLActivity {
         buttonParams.topMargin = statusTop;
         mLayout.addView(mpChatButton, buttonParams);
 
-        mpChatView = new TextView(this);
-        mpChatView.setTextColor(0xFFE8ECEE);
-        mpChatView.setTextSize(12);
-        mpChatView.setTypeface(Typeface.DEFAULT);
-        mpChatView.setShadowLayer(2f, 0f, 0f, Color.BLACK);
-        mpChatView.setMaxLines(6);
-        mpChatView.setPadding((int) (8 * density), (int) (6 * density),
-                (int) (8 * density), (int) (6 * density));
-        GradientDrawable chatBackground = new GradientDrawable();
-        chatBackground.setColor(0x99101418);
-        chatBackground.setCornerRadius(6 * density);
-        chatBackground.setStroke((int) Math.max(1, density), 0x55F3D27A);
-        mpChatView.setBackground(chatBackground);
-        mpChatView.setVisibility(View.GONE);
+        mpChatView = new SampChatView(this);
+        mpChatView.setPadding((int) (6 * density), 0, (int) (6 * density), 0);
         RelativeLayout.LayoutParams chatParams = new RelativeLayout.LayoutParams(
-                (int) (getResources().getDisplayMetrics().widthPixels * 0.68f),
+                (int) (getResources().getDisplayMetrics().widthPixels * 0.72f),
                 ViewGroup.LayoutParams.WRAP_CONTENT);
-        chatParams.addRule(RelativeLayout.ALIGN_PARENT_TOP);
+        chatParams.addRule(RelativeLayout.ALIGN_PARENT_BOTTOM);
         chatParams.addRule(RelativeLayout.ALIGN_PARENT_LEFT);
         chatParams.leftMargin = (int) (8 * density);
-        chatParams.topMargin = statusTop + (int) (52 * density);
+        chatParams.bottomMargin = (int) (126 * density);
         mLayout.addView(mpChatView, chatParams);
+
+        mpChatInput = new EditText(this);
+        mpChatInput.setSingleLine(true);
+        mpChatInput.setHint("Say something...");
+        mpChatInput.setHintTextColor(0x99F3D27A);
+        mpChatInput.setTextColor(0xFFE8ECEE);
+        mpChatInput.setTextSize(14);
+        mpChatInput.setBackgroundColor(0xCC101418);
+        mpChatInput.setInputType(InputType.TYPE_CLASS_TEXT);
+        mpChatInput.setImeOptions(EditorInfo.IME_ACTION_SEND);
+        mpChatInput.setVisibility(View.GONE);
+        mpChatInput.setOnEditorActionListener((view, actionId, event) -> {
+            if (actionId == EditorInfo.IME_ACTION_SEND ||
+                    (event != null && event.getKeyCode() == KeyEvent.KEYCODE_ENTER)) {
+                sendChatInput();
+                return true;
+            }
+            return false;
+        });
+        RelativeLayout.LayoutParams inputParams = new RelativeLayout.LayoutParams(
+                (int) (getResources().getDisplayMetrics().widthPixels * 0.72f),
+                (int) (44 * density));
+        inputParams.addRule(RelativeLayout.ALIGN_PARENT_BOTTOM);
+        inputParams.addRule(RelativeLayout.ALIGN_PARENT_LEFT);
+        inputParams.leftMargin = (int) (8 * density);
+        inputParams.bottomMargin = (int) (70 * density);
+        mLayout.addView(mpChatInput, inputParams);
 
         nativeStartMultiplayer(host, port, name);
         log("nativeStartMultiplayer called");
@@ -278,44 +296,86 @@ public class GameActivity extends SDLActivity {
     private void appendMultiplayerChat(String line) {
         if (mpChatView == null || line.isEmpty())
             return;
-        multiplayerChat.add(line);
-        while (multiplayerChat.size() > 6)
-            multiplayerChat.remove(0);
-        StringBuilder text = new StringBuilder();
-        for (int index = 0; index < multiplayerChat.size(); ++index) {
-            if (index > 0)
-                text.append('\n');
-            text.append(multiplayerChat.get(index));
-        }
-        mpChatView.setText(text.toString());
-        mpChatView.setVisibility(View.VISIBLE);
+        mpChatView.addLine(line);
     }
 
-    private void showChatDialog() {
-        if (!multiplayerConfigured)
+    private void toggleChatInput() {
+        if (!multiplayerConfigured || mpChatInput == null)
             return;
+        if (mpChatInput.getVisibility() == View.VISIBLE) {
+            closeChatInput();
+            return;
+        }
+        mpChatInput.setText("");
+        mpChatInput.setVisibility(View.VISIBLE);
+        mpChatInput.bringToFront();
+        mpChatInput.requestFocus();
+        InputMethodManager imm = (InputMethodManager) getSystemService(INPUT_METHOD_SERVICE);
+        if (imm != null)
+            imm.showSoftInput(mpChatInput, InputMethodManager.SHOW_IMPLICIT);
+    }
 
-        final EditText input = new EditText(this);
-        input.setSingleLine(true);
-        input.setHint("Message");
-        input.setInputType(InputType.TYPE_CLASS_TEXT);
+    private void sendChatInput() {
+        if (mpChatInput == null)
+            return;
+        String message = mpChatInput.getText().toString().trim();
+        if (!message.isEmpty()) {
+            log("chat send: " + message);
+            nativeSendChat(message);
+        }
+        closeChatInput();
+    }
 
-        AlertDialog dialog = new AlertDialog.Builder(this)
-                .setTitle("Multiplayer chat")
-                .setView(input)
-                .setPositiveButton("Send", (view, which) -> {
-                    String message = input.getText().toString().trim();
-                    if (!message.isEmpty()) {
-                        log("chat send: " + message);
-                        nativeSendChat(message);
+    private void closeChatInput() {
+        if (mpChatInput == null)
+            return;
+        mpChatInput.setText("");
+        mpChatInput.clearFocus();
+        mpChatInput.setVisibility(View.GONE);
+        InputMethodManager imm = (InputMethodManager) getSystemService(INPUT_METHOD_SERVICE);
+        if (imm != null)
+            imm.hideSoftInputFromWindow(mpChatInput.getWindowToken(), 0);
+    }
+
+    private void pollMultiplayerDialog() {
+        String[] dialog = nativeMultiplayerDialog();
+        if (dialog == null || dialog.length < 7 || mLayout == null)
+            return;
+        long generation;
+        try {
+            generation = Long.parseLong(dialog[0]);
+        } catch (NumberFormatException ignored) {
+            return;
+        }
+        if (generation == lastDialogGeneration)
+            return;
+        lastDialogGeneration = generation;
+        if (dialogView != null) {
+            mLayout.removeView(dialogView);
+            dialogView = null;
+        }
+        final int id;
+        final int style;
+        try {
+            id = Integer.parseInt(dialog[1]);
+            style = Integer.parseInt(dialog[2]);
+        } catch (NumberFormatException ignored) {
+            return;
+        }
+        closeChatInput();
+        dialogView = new SampDialogView(this, id, style, dialog[3], dialog[4], dialog[5], dialog[6],
+                (response, listItem, text) -> {
+                    log("dialog response id=" + id + " response=" + response +
+                            " item=" + listItem + " text=" + text.length());
+                    nativeSubmitDialog(id, response, listItem, text);
+                    if (dialogView != null) {
+                        mLayout.removeView(dialogView);
+                        dialogView = null;
                     }
-                })
-                .setNegativeButton("Cancel", null)
-                .create();
-        dialog.show();
-        dialog.getWindow().setSoftInputMode(
-                WindowManager.LayoutParams.SOFT_INPUT_STATE_VISIBLE);
-        input.requestFocus();
+                });
+        mLayout.addView(dialogView, new RelativeLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+        dialogView.bringToFront();
     }
 
     @Override
@@ -450,6 +510,10 @@ public class GameActivity extends SDLActivity {
 
     private static native void nativeSendChat(String message);
 
+    private static native String[] nativeMultiplayerDialog();
+
+    private static native void nativeSubmitDialog(int id, int response, int listItem, String text);
+
     @Override
     public void onWindowFocusChanged(boolean hasFocus) {
         super.onWindowFocusChanged(hasFocus);
@@ -463,6 +527,15 @@ public class GameActivity extends SDLActivity {
      */
     @Override
     public void onBackPressed() {
+        if (mpChatInput != null && mpChatInput.getVisibility() == View.VISIBLE) {
+            closeChatInput();
+            return;
+        }
+        if (dialogView != null) {
+            dialogView.dismiss();
+            dialogView = null;
+            return;
+        }
         SDLActivity.onNativeKeyDown(KeyEvent.KEYCODE_ESCAPE);
         SDLActivity.onNativeKeyUp(KeyEvent.KEYCODE_ESCAPE);
     }

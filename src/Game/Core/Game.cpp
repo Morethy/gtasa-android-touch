@@ -588,6 +588,7 @@ void CGame::InitialiseWhenRestarting()
 void CGame::Process()
 {
     uint32 millisecondTimer;
+    const bool multiplayer = PortMultiplayerMode() != 0;
 
 #if defined(GTA_PORT)
     {
@@ -636,7 +637,8 @@ void CGame::Process()
 
         CWeather::Update();
 
-        CTheScripts::Process();
+        if (!multiplayer)
+            CTheScripts::Process();
 
         CCollision::Update();
 
@@ -645,35 +647,40 @@ void CGame::Process()
         CTrain::UpdateTrains();
 
         CHeli::UpdateHelis();
-        CDarkel::Update();
+        if (!multiplayer)
+            CDarkel::Update();
 
         CSkidmarks::Update();
 
         CGlass::Update();
-        CWanted::UpdateEachFrame();
+        if (!multiplayer)
+            CWanted::UpdateEachFrame();
         CCreepingFire::Update();
 
-        CSetPieces::Update();
+        if (!multiplayer)
+            CSetPieces::Update();
 
         gFireManager.Update();
 
-        if (millisecondTimer < GAME_STREAMING_BUSY_TIME)
-        {
-            millisecondTimer = CTimer::GetCurrentTimeInMilleseconds();
-            CPopulation::Update(true);
-            millisecondTimer = CTimer::GetCurrentTimeInMilleseconds() - millisecondTimer;
-        }
-        else
-        {
-            CPopulation::Update(false);
+        if (!multiplayer) {
+            if (millisecondTimer < GAME_STREAMING_BUSY_TIME)
+            {
+                millisecondTimer = CTimer::GetCurrentTimeInMilleseconds();
+                CPopulation::Update(true);
+                millisecondTimer = CTimer::GetCurrentTimeInMilleseconds() - millisecondTimer;
+            }
+            else
+            {
+                CPopulation::Update(false);
+            }
         }
 
         CWeapon::UpdateWeapons();
 
-        if (!CCutsceneMgr::IsCutsceneRunning())
+        if (!multiplayer && !CCutsceneMgr::IsCutsceneRunning())
             CTheCarGenerators::Process();
 
-        if (CReplay::Mode != REPLAY_MODE_PLAYBACK)
+        if (!multiplayer && CReplay::Mode != REPLAY_MODE_PLAYBACK)
             CCranes::UpdateCranes();
 
         CClouds::Update();
@@ -697,10 +704,12 @@ void CGame::Process()
             CPickups::Update();
             CCarCtrl::PruneVehiclesOfInterest();
 
-            CGarages::Update();
-            CEntryExitManager::Update();
-            CStuntJumpManager::Update();
-            CBirds::Update();
+            if (!multiplayer) {
+                CGarages::Update();
+                CEntryExitManager::Update();
+                CStuntJumpManager::Update();
+                CBirds::Update();
+            }
 
             CSpecialFX::Update();
             CRopes::Update();
@@ -723,8 +732,10 @@ void CGame::Process()
 
         if (CReplay::Mode != REPLAY_MODE_PLAYBACK)
         {
-            CGameLogic::Update();
-            CGangWars::Update();
+            if (!multiplayer) {
+                CGameLogic::Update();
+                CGangWars::Update();
+            }
 #if defined(GTA_PORT)
             // after the scripts and the game logic: the mission retry's teleport
             // and the failure dialog, and the minimap's waypoint tap
@@ -735,8 +746,10 @@ void CGame::Process()
 #endif
         }
 
-        CConversations::Update();
-        CPedToPlayerConversations::Update();
+        if (!multiplayer) {
+            CConversations::Update();
+            CPedToPlayerConversations::Update();
+        }
 
         CBridge::Update();
 
@@ -759,11 +772,13 @@ void CGame::Process()
 
         if (CReplay::Mode != REPLAY_MODE_PLAYBACK)
         {
-            if (millisecondTimer < GAME_STREAMING_BUSY_TIME)
-                CCarCtrl::GenerateRandomCars();
+            if (!multiplayer) {
+                if (millisecondTimer < GAME_STREAMING_BUSY_TIME)
+                    CCarCtrl::GenerateRandomCars();
 
-            CRoadBlocks::GenerateRoadBlocks();
-            CCarCtrl::RemoveDistantCars();
+                CRoadBlocks::GenerateRoadBlocks();
+                CCarCtrl::RemoveDistantCars();
+            }
             CCarCtrl::RemoveCarsIfThePoolGetsFull();
         }
 
@@ -771,11 +786,13 @@ void CGame::Process()
 
         g_breakMan.Update(CTimer::ms_fTimeStep);
 
-        g_interiorMan.Update();
+        if (!multiplayer) {
+            g_interiorMan.Update();
 
-        g_procObjMan.Update();
+            g_procObjMan.Update();
 
-        g_waterCreatureMan.Update(CTimer::GetTimeStepInSeconds());
+            g_waterCreatureMan.Update(CTimer::GetTimeStepInSeconds());
+        }
     }
 
     CWaterLevel::PreRenderWater();

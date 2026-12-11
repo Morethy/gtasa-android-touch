@@ -21,6 +21,10 @@ struct SpawnInfo {
 
 struct RemotePlayer {
     uint16_t id = 0xFFFF;
+    uint16_t skin = 0;
+    bool has_skin = false;
+    std::string name;
+    uint32_t colour = 0;
     float position[3] = {};
     float rotation[4] = {0.0f, 0.0f, 0.0f, 1.0f};
     float velocity[3] = {};
@@ -40,6 +44,52 @@ struct PlayerState {
     bool valid = false;
 };
 
+struct Dialog {
+    int id = 0;
+    int style = 0;
+    std::string title;
+    std::string button1;
+    std::string button2;
+    std::string body;
+};
+
+struct DialogResponse {
+    int id = 0;
+    int response = 0;
+    int list_item = 0;
+    std::string text;
+};
+
+enum WorldField : uint32_t {
+    kWorldPosition = 1u << 0,
+    kWorldHeading = 1u << 1,
+    kWorldHealth = 1u << 2,
+    kWorldArmour = 1u << 3,
+    kWorldSkin = 1u << 4,
+    kWorldInterior = 1u << 5,
+    kWorldTime = 1u << 6,
+    kWorldWeather = 1u << 7,
+    kWorldControllable = 1u << 8,
+    kWorldMoney = 1u << 9,
+    kWorldWanted = 1u << 10,
+};
+
+struct WorldUpdate {
+    uint32_t fields = 0;
+    float position[3] = {};
+    float heading = 0.0f;
+    float health = 0.0f;
+    float armour = 0.0f;
+    int skin = 0;
+    int interior = 0;
+    int hour = 0;
+    int minute = 0;
+    int weather = 0;
+    int controllable = 1;
+    int money = 0;
+    int wanted = 0;
+};
+
 class Session {
 public:
     Session() = default;
@@ -56,6 +106,9 @@ public:
     void send_chat(const std::string& message);
     void set_player_state(const PlayerState& state);
     bool pending_spawn_info(SpawnInfo& spawn) const;
+    bool pending_dialog(Dialog& dialog, uint32_t& generation) const;
+    void submit_dialog_response(int id, int response, int list_item, const std::string& text);
+    bool take_world_update(WorldUpdate& update);
     void mark_spawn_applied();
     std::vector<RemotePlayer> remote_players() const;
 
@@ -71,8 +124,17 @@ private:
     std::string status_ = "offline";
     std::deque<std::string> events_;
     std::deque<std::string> chat_queue_;
+    std::deque<DialogResponse> dialog_responses_;
     PlayerState player_;
     SpawnInfo spawn_info_;
+    Dialog dialog_;
+    bool dialog_active_ = false;
+    uint32_t dialog_generation_ = 0;
+    WorldUpdate world_;
+    bool world_dirty_ = false;
+    int local_skin_ = 0;
+    int money_ = 0;
+    int wanted_ = 0;
     bool spawn_pending_ = false;
     std::atomic<bool> spawn_applied_{false};
     std::map<uint16_t, RemotePlayer> remote_players_;

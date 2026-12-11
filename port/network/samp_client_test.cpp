@@ -43,6 +43,56 @@ int run_unit_tests() {
     }
 
     {
+        const std::string text = "Welcome to SA-MP!\nPlease login to continue.";
+        samp::BitWriter writer;
+        writer.write_dynstr8("Login");
+        writer.write_compressed_str(text);
+        samp::BitReader reader(writer.data());
+        std::string title;
+        std::string body;
+        expect(reader.read_dynstr8(title), "dynstr8 read");
+        expect(title == "Login", "dynstr8 value");
+        expect(reader.read_compressed_str(body), "compressed string read");
+        expect(body == text, "compressed string value");
+    }
+
+    {
+        samp::BitWriter writer;
+        writer.write_u8(20);
+        writer.write_u8(61);
+        samp::BitWriter body;
+        body.write_u16(42);
+        body.write_u8(1);
+        body.write_dynstr8("Login");
+        body.write_dynstr8("OK");
+        body.write_dynstr8("");
+        body.write_compressed_str("Enter your password.");
+        writer.compressed_u32(static_cast<uint32_t>(body.bit_size()));
+        writer.write_bytes(body.data());
+        samp::BitReader reader(writer.data());
+        uint8_t packet = 0;
+        uint8_t rpc = 0;
+        uint32_t bits = 0;
+        uint16_t id = 0;
+        uint8_t style = 0;
+        std::string title;
+        std::string button1;
+        std::string button2;
+        std::string text;
+        expect(reader.read_u8(packet) && packet == 20, "dialog packet id");
+        expect(reader.read_u8(rpc) && rpc == 61, "dialog rpc id");
+        expect(reader.read_compressed_u32(bits), "dialog bit length");
+        expect(bits == body.bit_size(), "dialog bit length value");
+        expect(reader.read_u16(id) && id == 42, "dialog id");
+        expect(reader.read_u8(style) && style == 1, "dialog style");
+        expect(reader.read_dynstr8(title) && title == "Login", "dialog title");
+        expect(reader.read_dynstr8(button1) && button1 == "OK", "dialog button1");
+        expect(reader.read_dynstr8(button2) && button2.empty(), "dialog button2");
+        expect(reader.read_compressed_str(text) && text == "Enter your password.",
+               "dialog body");
+    }
+
+    {
         samp::BitWriter writer;
         writer.write_bit(false);
         writer.write_bit(false);

@@ -43,6 +43,7 @@
             android:name="mu.alma.gtasa.port.GameActivity"
             android:exported="false"
             android:screenOrientation="sensorLandscape"
+            android:windowSoftInputMode="adjustResize"
             android:configChanges="keyboard|keyboardHidden|orientation|screenSize|screenLayout|uiMode|density|smallestScreenSize"
             android:theme="@android:style/Theme.NoTitleBar">
 

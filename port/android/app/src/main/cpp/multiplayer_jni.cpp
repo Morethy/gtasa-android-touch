@@ -30,6 +30,8 @@ extern "C" int PortLocalPlayerSnapshot(float* out);
 extern "C" void PortMultiplayerFrame() {
     static bool was_active;
     static size_t last_remote_count = static_cast<size_t>(-1);
+    static SampWorldState pending_world;
+    static bool has_pending_world;
 
     if (!session.active()) {
         if (was_active) {
@@ -45,13 +47,44 @@ extern "C" void PortMultiplayerFrame() {
         PortLogInfo("mpjni", "session active, applying spawn and sync");
     }
 
+    if (has_pending_world && PortSampApplyWorldState(&pending_world)) {
+        PortLogInfo("mpjni", "deferred world update fields=0x%x applied",
+                    (unsigned)pending_world.fields);
+        has_pending_world = false;
+    }
+
+    samp::WorldUpdate update;
+    if (session.take_world_update(update)) {
+        SampWorldState state = {};
+        state.fields = update.fields;
+        for (int index = 0; index < 3; ++index)
+            state.position[index] = update.position[index];
+        state.heading = update.heading;
+        state.health = update.health;
+        state.armour = update.armour;
+        state.skin = update.skin;
+        state.interior = update.interior;
+        state.hour = update.hour;
+        state.minute = update.minute;
+        state.weather = update.weather;
+        state.controllable = update.controllable;
+        state.money = update.money;
+        state.wanted = update.wanted;
+        const int applied = PortSampApplyWorldState(&state);
+        if (!applied) {
+            pending_world = state;
+            has_pending_world = true;
+        }
+        PortLogInfo("mpjni", "world update fields=0x%x applied=%d skin=%d interior=%d",
+                    (unsigned)update.fields, applied, update.skin, update.interior);
+    }
+
     samp::SpawnInfo spawn;
     if (session.pending_spawn_info(spawn)) {
         PortLogInfo("mpjni", "pending spawn skin=%d pos=%.2f %.2f %.2f heading=%.3f", spawn.skin,
                     spawn.position[0], spawn.position[1], spawn.position[2], spawn.rotation);
-        const float heading = spawn.rotation * 0.017453292519943295f;
         if (PortSampApplySpawn(spawn.position[0], spawn.position[1], spawn.position[2],
-                               heading, spawn.skin, spawn.weapons, spawn.ammo)) {
+                               spawn.rotation, spawn.skin, spawn.weapons, spawn.ammo)) {
             session.mark_spawn_applied();
             PortLogInfo("mpjni", "pending spawn marked applied");
         } else {
@@ -74,8 +107,11 @@ extern "C" void PortMultiplayerFrame() {
     std::vector<SampRemotePed> peds;
     peds.reserve(remote.size());
     for (const samp::RemotePlayer& player : remote) {
+        if (player.last_seen_ms == 0)
+            continue;
         SampRemotePed ped = {};
         ped.id = player.id;
+        ped.skin = player.skin;
         for (int index = 0; index < 3; ++index)
             ped.position[index] = player.position[index];
         for (int index = 0; index < 4; ++index)
@@ -133,4 +169,47 @@ Java_mu_alma_gtasa_port_GameActivity_nativeSendChat(JNIEnv* env, jclass, jstring
     const std::string text = from_java(env, message);
     PortLogInfo("mpjni", "nativeSendChat length=%zu", text.size());
     session.send_chat(text);
+}
+
+extern "C" JNIEXPORT jobjectArray JNICALL
+Java_mu_alma_gtasa_port_GameActivity_nativeMultiplayerDialog(JNIEnv* env, jclass) {
+    samp::Dialog dialog;
+    uint32_t generation = 0;
+    if (!session.pending_dialog(dialog, generation))
+        return nullptr;
+
+    jclass string_class = env->FindClass("java/lang/String");
+    if (!string_class)
+        return nullptr;
+    jobjectArray result = env->NewObjectArray(7, string_class, nullptr);
+    if (!result)
+        return nullptr;
+
+    const std::string values[7] = {
+        std::to_string(generation),
+        std::to_string(dialog.id),
+        std::to_string(dialog.style),
+        dialog.title,
+        dialog.button1,
+        dialog.button2,
+        dialog.body,
+    };
+    for (int index = 0; index < 7; ++index) {
+        jstring value = env->NewStringUTF(values[index].c_str());
+        env->SetObjectArrayElement(result, index, value);
+        env->DeleteLocalRef(value);
+    }
+    return result;
+}
+
+extern "C" JNIEXPORT void JNICALL
+Java_mu_alma_gtasa_port_GameActivity_nativeSubmitDialog(JNIEnv* env, jclass, jint id,
+                                                        jint response, jint list_item,
+                                                        jstring text) {
+    const std::string body = from_java(env, text);
+    PortLogInfo("mpjni", "nativeSubmitDialog id=%d response=%d listitem=%d text=%zu",
+                static_cast<int>(id), static_cast<int>(response), static_cast<int>(list_item),
+                body.size());
+    session.submit_dialog_response(static_cast<int>(id), static_cast<int>(response),
+                                   static_cast<int>(list_item), body);
 }

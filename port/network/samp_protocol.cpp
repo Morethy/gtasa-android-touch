@@ -18,6 +18,95 @@ uint8_t hex_nibble(char value) {
     return 0xFF;
 }
 
+// RakNet's StringCompressor frequency table, as used by SA-MP's dialogs.
+const uint32_t kEnglishCharacterFrequencies[256] = {
+0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 722, 0, 0, 2, 0, 0,
+0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+11084, 58, 63, 1, 0, 31, 0, 317, 64, 64, 44, 0, 695, 62, 980, 266,
+69, 67, 56, 7, 73, 3, 14, 2, 69, 1, 167, 9, 1, 2, 25, 94,
+0, 195, 139, 34, 96, 48, 103, 56, 125, 653, 21, 5, 23, 64, 85, 44,
+34, 7, 92, 76, 147, 12, 14, 57, 15, 39, 15, 1, 1, 1, 2, 3,
+0, 3611, 845, 1077, 1884, 5870, 841, 1057, 2501, 3212, 164, 531, 2019, 1330, 3056, 4037,
+848, 47, 2586, 2919, 4771, 1707, 535, 1106, 152, 1243, 100, 0, 2, 0, 10, 0,
+0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0
+};
+
+struct HuffmanNode {
+    int left = -1;
+    int right = -1;
+    uint8_t value = 0;
+    uint32_t weight = 0;
+};
+
+struct HuffmanTree {
+    std::vector<HuffmanNode> nodes;
+    std::vector<std::vector<bool> > codes;
+    int root = -1;
+
+    HuffmanTree() {
+        nodes.reserve(511);
+        codes.resize(256);
+        std::vector<int> order;
+        for (int value = 0; value < 256; ++value) {
+            HuffmanNode node;
+            node.value = static_cast<uint8_t>(value);
+            node.weight = kEnglishCharacterFrequencies[value];
+            if (node.weight == 0)
+                node.weight = 1;
+            nodes.push_back(node);
+            insert_sorted(order, static_cast<int>(nodes.size()) - 1);
+        }
+        while (order.size() > 1) {
+            const int lesser = order[0];
+            const int greater = order[1];
+            order.erase(order.begin());
+            order.erase(order.begin());
+            HuffmanNode parent;
+            parent.left = lesser;
+            parent.right = greater;
+            parent.weight = nodes[lesser].weight + nodes[greater].weight;
+            const int index = static_cast<int>(nodes.size());
+            nodes.push_back(parent);
+            insert_sorted(order, index);
+        }
+        root = order.empty() ? -1 : order[0];
+        build_codes(root, std::vector<bool>());
+    }
+
+    void insert_sorted(std::vector<int>& order, int node) {
+        std::vector<int>::iterator it = order.begin();
+        while (it != order.end() && nodes[*it].weight < nodes[node].weight)
+            ++it;
+        order.insert(it, node);
+    }
+
+    void build_codes(int node, std::vector<bool> path) {
+        if (node < 0)
+            return;
+        const HuffmanNode& current = nodes[node];
+        if (current.left < 0 && current.right < 0) {
+            codes[current.value] = path;
+            return;
+        }
+        path.push_back(false);
+        build_codes(current.left, path);
+        path.back() = true;
+        build_codes(current.right, path);
+    }
+};
+
+const HuffmanTree& huffman_tree() {
+    static const HuffmanTree tree;
+    return tree;
+}
+
 }  // namespace
 
 Encryption::Encryption(const char* key_hex) {
@@ -120,6 +209,27 @@ void BitWriter::write_bytes(const uint8_t* data, std::size_t size) {
 
 void BitWriter::write_bytes(const std::vector<uint8_t>& data) {
     write_bytes(data.data(), data.size());
+}
+
+void BitWriter::write_dynstr8(const std::string& value) {
+    const std::size_t length = value.size() > 255 ? 255 : value.size();
+    write_u8(static_cast<uint8_t>(length));
+    write_bytes(reinterpret_cast<const uint8_t*>(value.data()), length);
+}
+
+void BitWriter::write_compressed_str(const std::string& value) {
+    const HuffmanTree& tree = huffman_tree();
+    std::vector<bool> bits;
+    bits.reserve(value.size() * 8);
+    for (std::string::const_iterator it = value.begin(); it != value.end(); ++it) {
+        const std::vector<bool>& code = tree.codes[static_cast<uint8_t>(*it)];
+        bits.insert(bits.end(), code.begin(), code.end());
+        if (bits.size() > 60000)
+            break;
+    }
+    compressed_u16(static_cast<uint16_t>(bits.size()));
+    for (std::size_t index = 0; index < bits.size(); ++index)
+        write_bit(bits[index]);
 }
 
 void BitWriter::compressed_u16(uint16_t value) {
@@ -288,6 +398,43 @@ bool BitReader::read_bytes(std::size_t size, std::vector<uint8_t>& value) {
         if (!read_u8(byte))
             return false;
         value.push_back(byte);
+    }
+    return true;
+}
+
+bool BitReader::read_dynstr8(std::string& value) {
+    uint8_t length = 0;
+    if (!read_u8(length))
+        return false;
+    std::vector<uint8_t> bytes;
+    if (!read_bytes(length, bytes))
+        return false;
+    value.assign(bytes.begin(), bytes.end());
+    return true;
+}
+
+bool BitReader::read_compressed_str(std::string& value, std::size_t max_length) {
+    uint16_t bit_length = 0;
+    if (!read_compressed_u16(bit_length))
+        return false;
+    if (bit_length > bits_left())
+        return false;
+    const HuffmanTree& tree = huffman_tree();
+    value.clear();
+    value.reserve(max_length < bit_length ? max_length : bit_length);
+    int node = tree.root;
+    for (uint16_t index = 0; index < bit_length; ++index) {
+        bool bit = false;
+        if (!read_bit(bit))
+            return false;
+        node = bit ? tree.nodes[node].right : tree.nodes[node].left;
+        if (node < 0)
+            return false;
+        if (tree.nodes[node].left < 0 && tree.nodes[node].right < 0) {
+            if (value.size() < max_length)
+                value.push_back(static_cast<char>(tree.nodes[node].value));
+            node = tree.root;
+        }
     }
     return true;
 }

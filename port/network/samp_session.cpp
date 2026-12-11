@@ -139,6 +139,22 @@ std::string sanitize(const std::vector<uint8_t>& text) {
     return result;
 }
 
+std::string sanitize_dialog(const std::string& text) {
+    std::string result;
+    result.reserve(text.size());
+    for (std::size_t index = 0; index < text.size(); ++index) {
+        const char value = text[index];
+        if (value == '\r')
+            continue;
+        if (value == 0)
+            continue;
+        result.push_back(value);
+    }
+    if (result.size() > 4096)
+        result.resize(4096);
+    return result;
+}
+
 }  // namespace
 
 Session::~Session() {
@@ -162,6 +178,15 @@ bool Session::start(const std::string& host, uint16_t port, const std::string& n
         chat_queue_.clear();
         player_ = PlayerState();
         spawn_info_ = SpawnInfo();
+        dialog_ = Dialog();
+        dialog_active_ = false;
+        dialog_generation_ = 0;
+        dialog_responses_.clear();
+        world_ = WorldUpdate();
+        world_dirty_ = false;
+        local_skin_ = 0;
+        money_ = 0;
+        wanted_ = 0;
         spawn_pending_ = false;
         spawn_applied_ = false;
         remote_players_.clear();
@@ -235,6 +260,40 @@ bool Session::pending_spawn_info(SpawnInfo& spawn) const {
     if (!spawn_pending_)
         return false;
     spawn = spawn_info_;
+    return true;
+}
+
+bool Session::pending_dialog(Dialog& dialog, uint32_t& generation) const {
+    std::lock_guard<std::mutex> lock(mutex_);
+    if (!dialog_active_)
+        return false;
+    dialog = dialog_;
+    generation = dialog_generation_;
+    return true;
+}
+
+void Session::submit_dialog_response(int id, int response, int list_item,
+                                     const std::string& text) {
+    PortLogInfo("samp", "dialog response queued id=%d response=%d listitem=%d text=%zu", id,
+                response, list_item, text.size());
+    std::lock_guard<std::mutex> lock(mutex_);
+    if (dialog_responses_.size() >= 8)
+        dialog_responses_.pop_front();
+    DialogResponse reply;
+    reply.id = id;
+    reply.response = response;
+    reply.list_item = list_item;
+    reply.text = text.substr(0, 255);
+    dialog_responses_.push_back(reply);
+}
+
+bool Session::take_world_update(WorldUpdate& update) {
+    std::lock_guard<std::mutex> lock(mutex_);
+    if (!world_dirty_)
+        return false;
+    update = world_;
+    world_.fields = 0;
+    world_dirty_ = false;
     return true;
 }
 
@@ -342,14 +401,18 @@ void Session::run(std::string host, uint16_t port, std::string name) {
     bool join_sent = false;
     bool init_received = false;
     bool class_sent = false;
+    bool class_allowed = false;
     bool spawn_requested = false;
     bool spawned = false;
+    bool dialog_open = false;
+    int class_retries = 0;
     uint16_t player_id = 0xFFFF;
     uint32_t token = 0;
     Clock::time_point last_open = Clock::now();
     Clock::time_point accept_time;
     Clock::time_point join_time;
     Clock::time_point last_sync;
+    Clock::time_point next_class_retry = Clock::now() + std::chrono::seconds(2);
     uint64_t last_remote_purge = 0;
     uint64_t tx_raw_count = 0;
     uint64_t rx_raw_count = 0;
@@ -480,6 +543,7 @@ void Session::run(std::string host, uint16_t port, std::string name) {
                     PortLogInfo("samp", "RPC 128 RequestClass sent (class 0, team 0)");
                     class_sent = true;
                 }
+                next_class_retry = Clock::now() + std::chrono::seconds(2);
             } else {
                 PortLogInfo("samp", "RPC 139 duplicate ignored");
             }
@@ -503,20 +567,22 @@ void Session::run(std::string host, uint16_t port, std::string name) {
             (void)team;
             (void)unknown;
             PortLogInfo("samp",
-                        "RPC 128 class response parsed=%d outcome=%u team=%u skin=%u pos=%.2f %.2f %.2f "
-                        "rot=%.2f weapons=%u,%u,%u ammo=%u,%u,%u",
+                        "RPC 128 class response parsed=%d selectable=%u team=%u skin=%u "
+                        "pos=%.2f %.2f %.2f rot=%.2f weapons=%u,%u,%u ammo=%u,%u,%u",
                         parsed ? 1 : 0, (unsigned)outcome, (unsigned)team, (unsigned)skin,
                         parsed ? position[0] : 0.0f, parsed ? position[1] : 0.0f,
                         parsed ? position[2] : 0.0f, parsed ? rotation : 0.0f,
                         parsed ? weapons[0] : 0u, parsed ? weapons[1] : 0u,
                         parsed ? weapons[2] : 0u, parsed ? ammo[0] : 0u, parsed ? ammo[1] : 0u,
                         parsed ? ammo[2] : 0u);
-            if (!parsed)
+            if (!parsed) {
                 PortLogWarn("samp", "RPC 128 class response could not be parsed");
-            else if (outcome == 0)
-                PortLogWarn("samp", "RPC 128 class rejected by server");
-
-            if (parsed && outcome != 0) {
+            } else if (outcome == 0) {
+                PortLogWarn("samp", "RPC 128 class not selectable yet (login dialog pending?)");
+                class_allowed = false;
+            } else {
+                class_allowed = true;
+                class_retries = 0;
                 SpawnInfo spawn;
                 spawn.skin = static_cast<int>(skin);
                 for (int index = 0; index < 3; ++index) {
@@ -530,18 +596,22 @@ void Session::run(std::string host, uint16_t port, std::string name) {
                     spawn_info_ = spawn;
                     spawn_pending_ = true;
                     spawn_applied_ = false;
+                    world_.skin = spawn.skin;
+                    world_.fields |= kWorldSkin;
+                    world_dirty_ = true;
                 }
+                local_skin_ = spawn.skin;
                 PortLogInfo("samp", "spawn pending: skin=%d pos=%.2f %.2f %.2f rot=%.2f",
                             spawn.skin, spawn.position[0], spawn.position[1], spawn.position[2],
                             spawn.rotation);
+                if (class_sent && !spawn_requested) {
+                    if (!send_rpc(129, {}, 0))
+                        return false;
+                    PortLogInfo("samp", "RPC 129 RequestSpawn sent");
+                    spawn_requested = true;
+                }
             }
-
-            if (class_sent && !spawn_requested) {
-                if (!send_rpc(129, {}, 0))
-                    return false;
-                PortLogInfo("samp", "RPC 129 RequestSpawn sent");
-                spawn_requested = true;
-            }
+            next_class_retry = Clock::now() + std::chrono::seconds(1);
         } else if (rpc_id == 129) {
             uint32_t allow = 0;
             const bool read = reader.read_u32(allow);
@@ -554,6 +624,265 @@ void Session::run(std::string host, uint16_t port, std::string name) {
                 spawned = true;
                 set_status("spawned:" + std::to_string(player_id));
                 push_event("system:Spawned as player " + std::to_string(player_id) + ".");
+            }
+        } else if (rpc_id == 61) {
+            uint16_t dialog_id = 0;
+            uint8_t style = 0;
+            std::string title;
+            std::string button1;
+            std::string button2;
+            std::string body;
+            const bool parsed = reader.read_u16(dialog_id) && reader.read_u8(style) &&
+                                reader.read_dynstr8(title) &&
+                                reader.read_dynstr8(button1) &&
+                                reader.read_dynstr8(button2) &&
+                                reader.read_compressed_str(body, 4096);
+            if (!parsed) {
+                PortLogWarn("samp", "RPC 61 dialog could not be parsed");
+            } else {
+                Dialog dialog;
+                dialog.id = static_cast<int>(dialog_id);
+                dialog.style = static_cast<int>(style);
+                dialog.title = sanitize_dialog(title);
+                dialog.button1 = sanitize_dialog(button1);
+                dialog.button2 = sanitize_dialog(button2);
+                dialog.body = sanitize_dialog(body);
+                {
+                    std::lock_guard<std::mutex> lock(mutex_);
+                    dialog_ = dialog;
+                    dialog_active_ = true;
+                    ++dialog_generation_;
+                }
+                dialog_open = true;
+                PortLogInfo("samp",
+                            "RPC 61 dialog id=%d style=%u title=%zu body=%zu buttons=%zu/%zu",
+                            dialog.id, (unsigned)dialog.style, dialog.title.size(),
+                            dialog.body.size(), dialog.button1.size(), dialog.button2.size());
+            }
+        } else if (rpc_id == 68) {
+            uint8_t team = 0;
+            uint32_t skin = 0;
+            uint8_t unknown = 0;
+            float position[3] = {};
+            float rotation = 0.0f;
+            uint32_t weapons[3] = {};
+            uint32_t ammo[3] = {};
+            const bool parsed =
+                reader.read_u8(team) && reader.read_u32(skin) && reader.read_u8(unknown) &&
+                reader.read_float(position[0]) && reader.read_float(position[1]) &&
+                reader.read_float(position[2]) && reader.read_float(rotation) &&
+                reader.read_u32(weapons[0]) && reader.read_u32(weapons[1]) &&
+                reader.read_u32(weapons[2]) && reader.read_u32(ammo[0]) &&
+                reader.read_u32(ammo[1]) && reader.read_u32(ammo[2]);
+            (void)team;
+            (void)unknown;
+            PortLogInfo("samp",
+                        "RPC 68 spawn info parsed=%d skin=%u pos=%.2f %.2f %.2f rot=%.2f",
+                        parsed ? 1 : 0, (unsigned)skin, parsed ? position[0] : 0.0f,
+                        parsed ? position[1] : 0.0f, parsed ? position[2] : 0.0f,
+                        parsed ? rotation : 0.0f);
+            if (parsed) {
+                SpawnInfo spawn;
+                spawn.skin = static_cast<int>(skin);
+                for (int index = 0; index < 3; ++index) {
+                    spawn.position[index] = position[index];
+                    spawn.weapons[index] = static_cast<int>(weapons[index]);
+                    spawn.ammo[index] = static_cast<int>(ammo[index]);
+                }
+                spawn.rotation = rotation;
+                {
+                    std::lock_guard<std::mutex> lock(mutex_);
+                    spawn_info_ = spawn;
+                    spawn_pending_ = true;
+                    spawn_applied_ = false;
+                    world_.skin = spawn.skin;
+                    world_.fields |= kWorldSkin;
+                    world_dirty_ = true;
+                }
+                local_skin_ = spawn.skin;
+            }
+        } else if (rpc_id == 12) {
+            float x = 0.0f;
+            float y = 0.0f;
+            float z = 0.0f;
+            if (reader.read_float(x) && reader.read_float(y) && reader.read_float(z)) {
+                std::lock_guard<std::mutex> lock(mutex_);
+                world_.position[0] = x;
+                world_.position[1] = y;
+                world_.position[2] = z;
+                world_.fields |= kWorldPosition;
+                world_dirty_ = true;
+                PortLogInfo("samp", "RPC 12 position %.2f %.2f %.2f", x, y, z);
+            }
+        } else if (rpc_id == 19) {
+            float heading = 0.0f;
+            if (reader.read_float(heading)) {
+                std::lock_guard<std::mutex> lock(mutex_);
+                world_.heading = heading * 0.017453292519943295f;
+                world_.fields |= kWorldHeading;
+                world_dirty_ = true;
+                PortLogInfo("samp", "RPC 19 heading %.2f", heading);
+            }
+        } else if (rpc_id == 14) {
+            float health = 0.0f;
+            if (reader.read_float(health)) {
+                std::lock_guard<std::mutex> lock(mutex_);
+                world_.health = health;
+                world_.fields |= kWorldHealth;
+                world_dirty_ = true;
+                PortLogInfo("samp", "RPC 14 health %.1f", health);
+            }
+        } else if (rpc_id == 66) {
+            float armour = 0.0f;
+            if (reader.read_float(armour)) {
+                std::lock_guard<std::mutex> lock(mutex_);
+                world_.armour = armour;
+                world_.fields |= kWorldArmour;
+                world_dirty_ = true;
+                PortLogInfo("samp", "RPC 66 armour %.1f", armour);
+            }
+        } else if (rpc_id == 153) {
+            uint32_t target = 0;
+            uint32_t skin = 0;
+            if (reader.read_u32(target) && reader.read_u32(skin)) {
+                if (target == player_id) {
+                    local_skin_ = static_cast<int>(skin);
+                    std::lock_guard<std::mutex> lock(mutex_);
+                    world_.skin = static_cast<int>(skin);
+                    world_.fields |= kWorldSkin;
+                    world_dirty_ = true;
+                    PortLogInfo("samp", "RPC 153 local skin %u", (unsigned)skin);
+                } else {
+                    std::lock_guard<std::mutex> lock(mutex_);
+                    RemotePlayer& remote = remote_players_[static_cast<uint16_t>(target)];
+                    remote.id = static_cast<uint16_t>(target);
+                    remote.skin = static_cast<uint16_t>(skin);
+                    remote.has_skin = true;
+                    PortLogInfo("samp", "RPC 153 remote %u skin %u", (unsigned)target,
+                                (unsigned)skin);
+                }
+            }
+        } else if (rpc_id == 156) {
+            uint8_t interior = 0;
+            if (reader.read_u8(interior)) {
+                std::lock_guard<std::mutex> lock(mutex_);
+                world_.interior = interior;
+                world_.fields |= kWorldInterior;
+                world_dirty_ = true;
+                PortLogInfo("samp", "RPC 156 interior %u", (unsigned)interior);
+            }
+        } else if (rpc_id == 29) {
+            uint8_t hour = 0;
+            uint8_t minute = 0;
+            if (reader.read_u8(hour) && reader.read_u8(minute)) {
+                std::lock_guard<std::mutex> lock(mutex_);
+                world_.hour = hour;
+                world_.minute = minute;
+                world_.fields |= kWorldTime;
+                world_dirty_ = true;
+                PortLogInfo("samp", "RPC 29 time %02u:%02u", (unsigned)hour, (unsigned)minute);
+            }
+        } else if (rpc_id == 94) {
+            uint8_t hour = 0;
+            if (reader.read_u8(hour)) {
+                std::lock_guard<std::mutex> lock(mutex_);
+                world_.hour = hour;
+                world_.minute = 0;
+                world_.fields |= kWorldTime;
+                world_dirty_ = true;
+                PortLogInfo("samp", "RPC 94 world time %02u:00", (unsigned)hour);
+            }
+        } else if (rpc_id == 152) {
+            uint8_t weather = 0;
+            if (reader.read_u8(weather)) {
+                std::lock_guard<std::mutex> lock(mutex_);
+                world_.weather = weather;
+                world_.fields |= kWorldWeather;
+                world_dirty_ = true;
+                PortLogInfo("samp", "RPC 152 weather %u", (unsigned)weather);
+            }
+        } else if (rpc_id == 15) {
+            uint8_t controllable = 0;
+            if (reader.read_u8(controllable)) {
+                std::lock_guard<std::mutex> lock(mutex_);
+                world_.controllable = controllable != 0 ? 1 : 0;
+                world_.fields |= kWorldControllable;
+                world_dirty_ = true;
+                PortLogInfo("samp", "RPC 15 controllable %u", (unsigned)controllable);
+            }
+        } else if (rpc_id == 18) {
+            uint32_t raw_amount = 0;
+            if (reader.read_u32(raw_amount)) {
+                const int32_t amount = static_cast<int32_t>(raw_amount);
+                std::lock_guard<std::mutex> lock(mutex_);
+                money_ += amount;
+                world_.money = money_;
+                world_.fields |= kWorldMoney;
+                world_dirty_ = true;
+                PortLogInfo("samp", "RPC 18 money %+d -> %d", (int)amount, money_);
+            }
+        } else if (rpc_id == 20) {
+            std::lock_guard<std::mutex> lock(mutex_);
+            money_ = 0;
+            world_.money = 0;
+            world_.fields |= kWorldMoney;
+            world_dirty_ = true;
+            PortLogInfo("samp", "RPC 20 reset money");
+        } else if (rpc_id == 133) {
+            uint8_t wanted = 0;
+            if (reader.read_u8(wanted)) {
+                std::lock_guard<std::mutex> lock(mutex_);
+                wanted_ = wanted;
+                world_.wanted = wanted;
+                world_.fields |= kWorldWanted;
+                world_dirty_ = true;
+                PortLogInfo("samp", "RPC 133 wanted %u", (unsigned)wanted);
+            }
+        } else if (rpc_id == 137) {
+            uint16_t joined = 0xFFFF;
+            uint32_t colour = 0;
+            uint8_t is_npc = 0;
+            std::string name;
+            if (reader.read_u16(joined) && reader.read_u32(colour) &&
+                reader.read_u8(is_npc) && reader.read_dynstr8(name)) {
+                std::lock_guard<std::mutex> lock(mutex_);
+                RemotePlayer& remote = remote_players_[joined];
+                remote.id = joined;
+                remote.colour = colour;
+                remote.name = sanitize_dialog(name);
+                (void)is_npc;
+                PortLogInfo("samp", "RPC 137 player join id=%u name=%s", (unsigned)joined,
+                            remote.name.c_str());
+            }
+        } else if (rpc_id == 72) {
+            uint16_t target = 0xFFFF;
+            uint32_t colour = 0;
+            if (reader.read_u16(target) && reader.read_u32(colour)) {
+                std::lock_guard<std::mutex> lock(mutex_);
+                RemotePlayer& remote = remote_players_[target];
+                remote.id = target;
+                remote.colour = colour;
+            }
+        } else if (rpc_id == 103) {
+            uint8_t type = 0;
+            uint32_t address = 0;
+            uint8_t results = 0;
+            if (reader.read_u8(type) && reader.read_u32(address) && reader.read_u8(results)) {
+                PortLogInfo("samp", "RPC 103 client check type=%u address=0x%08x results=%u",
+                            (unsigned)type, (unsigned)address, (unsigned)results);
+                BitWriter reply;
+                reply.write_u8(type);
+                reply.write_u32(address);
+                reply.write_u8(0);
+                if (!send_rpc(103, reply.data(), static_cast<uint32_t>(reply.bit_size())))
+                    return false;
+            }
+        } else if (rpc_id == 138) {
+            uint16_t leaving = 0xFFFF;
+            if (reader.read_u16(leaving)) {
+                PortLogInfo("samp", "RPC 138 player left id=%u", (unsigned)leaving);
+                std::lock_guard<std::mutex> lock(mutex_);
+                remote_players_.erase(leaving);
             }
         } else if (rpc_id == 130) {
             uint8_t reason = 0xFF;
@@ -587,13 +916,6 @@ void Session::run(std::string host, uint16_t port, std::string name) {
                 push_event("system:" + sanitize(text));
             } else {
                 PortLogWarn("samp", "RPC 93 client message could not be parsed");
-            }
-        } else if (rpc_id == 138) {
-            uint16_t leaving = 0xFFFF;
-            if (reader.read_u16(leaving)) {
-                PortLogInfo("samp", "RPC 138 player left id=%u", (unsigned)leaving);
-                std::lock_guard<std::mutex> lock(mutex_);
-                remote_players_.erase(leaving);
             }
         } else if (!unknown_rpc[rpc_id]) {
             unknown_rpc[rpc_id] = true;
@@ -814,7 +1136,12 @@ void Session::run(std::string host, uint16_t port, std::string name) {
                                 RemotePlayer remote;
                                 if (parse_remote_player(packet.payload, player_id, remote)) {
                                     std::lock_guard<std::mutex> lock(mutex_);
-                                    remote_players_[remote.id] = remote;
+                                    RemotePlayer& entry = remote_players_[remote.id];
+                                    remote.skin = entry.skin;
+                                    remote.has_skin = entry.has_skin;
+                                    remote.name = entry.name;
+                                    remote.colour = entry.colour;
+                                    entry = remote;
                                 } else {
                                     PortLogWarn("samp", "remote player packet 207 parse failed (%zu bytes)",
                                                 packet.payload.size());
@@ -884,6 +1211,49 @@ void Session::run(std::string host, uint16_t port, std::string name) {
                     return;
                 }
             }
+        }
+
+        if (init_received) {
+            while (true) {
+                DialogResponse response;
+                {
+                    std::lock_guard<std::mutex> lock(mutex_);
+                    if (dialog_responses_.empty())
+                        break;
+                    response = dialog_responses_.front();
+                    dialog_responses_.pop_front();
+                }
+                BitWriter body;
+                body.write_u16(static_cast<uint16_t>(response.id));
+                body.write_u8(static_cast<uint8_t>(response.response));
+                body.write_u16(static_cast<uint16_t>(response.list_item));
+                body.write_dynstr8(response.text);
+                PortLogInfo("samp", "RPC 62 dialog response id=%d response=%d listitem=%d text=%zu",
+                            response.id, response.response, response.list_item,
+                            response.text.size());
+                if (!send_rpc(62, body.data(), static_cast<uint32_t>(body.bit_size())))
+                    return;
+                {
+                    std::lock_guard<std::mutex> lock(mutex_);
+                    if (dialog_active_ && dialog_.id == response.id) {
+                        dialog_active_ = false;
+                        dialog_ = Dialog();
+                    }
+                }
+                dialog_open = false;
+                class_retries = 0;
+                next_class_retry = now + std::chrono::milliseconds(500);
+            }
+        }
+
+        if (init_received && !spawned && !class_allowed && !dialog_open && class_retries < 8 &&
+            now >= next_class_retry) {
+            const std::vector<uint8_t> body{0, 0};
+            if (!send_rpc(128, body, 16))
+                return;
+            ++class_retries;
+            PortLogInfo("samp", "RPC 128 RequestClass retry %d/8", class_retries);
+            next_class_retry = now + std::chrono::seconds(2);
         }
 
         if (spawned && spawn_applied_.load() &&

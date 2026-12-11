@@ -76,6 +76,9 @@
 #include "Core/Timer.h"
 #include "Control/cheat.h"
 #include "Control/conversations.h"
+#include "Control/entryexits.h"
+#include "Core/Clock.h"
+#include "Renderer/weather.h"
 #include "Control/replay.h"
 #include "Audio/AudioEngine.h"
 #include "Audio/PC/GameAudioEvents.h"
@@ -1916,6 +1919,9 @@ static void StartMultiplayerPlayer()
         return;
     }
 
+    CEntryExitManager::DisableAllEntryExits(true);
+    PortLogInfo("game", "multiplayer: disabled entry exits");
+
     // A safe stock-map spot until the server's class spawn arrives: Grove Street, outside
     // Sweet's house. The network thread's spawn teleports the player when RPC 128 does.
     const CVector spawn(2490.0f, -1663.0f, 13.0f);
@@ -2046,6 +2052,7 @@ const int kMaxRemotePeds = 64;
 struct RemotePedSlot
 {
     uint16_t id;
+    uint16_t skin;
     CPed *ped;
     float x;
     float y;
@@ -2056,6 +2063,56 @@ struct RemotePedSlot
 };
 
 RemotePedSlot remotePedSlots[kMaxRemotePeds];
+int localSkin = 0;
+
+bool EnsurePedModelLoaded(int model)
+{
+    if (model < 0 || model > 311)
+        return false;
+    if (CStreaming::HasModelLoaded(model))
+        return true;
+    CStreaming::RequestModel((uint32)model, STRFLAG_FORCE_LOAD | STRFLAG_DONTDELETE);
+    CStreaming::LoadAllRequestedModels(false);
+    return CStreaming::HasModelLoaded(model);
+}
+
+bool ApplyLocalSkin(CPlayerPed *ped, int skin)
+{
+    if (!ped)
+        return false;
+    if (skin < 0 || skin > 311)
+        skin = 0;
+    if (skin == 0) {
+        if (localSkin != 0) {
+            if (!CStreaming::HasModelLoaded(0)) {
+                CStreaming::RequestSpecialModel(0, "player",
+                                                STRFLAG_DONTDELETE | STRFLAG_FORCE_LOAD |
+                                                    STRFLAG_PRIORITY_LOAD);
+                CStreaming::LoadAllRequestedModels(true);
+            }
+            if (!CStreaming::HasModelLoaded(0)) {
+                PortLogWarn("game", "local skin: player model 0 not loaded");
+                return false;
+            }
+            ped->SetModelIndex(0);
+            CWorld::Players[0].LoadPlayerSkin();
+            localSkin = 0;
+            PortLogInfo("game", "local skin: CJ (model 0)");
+        }
+        return true;
+    }
+    if (!EnsurePedModelLoaded(skin)) {
+        PortLogWarn("game", "local skin: model %d not loaded", skin);
+        return false;
+    }
+    if (localSkin != skin) {
+        ped->SetModelIndex((uint32)skin);
+        localSkin = skin;
+        PortLogInfo("game", "local skin: model %d applied", skin);
+    }
+    CWorld::Players[0].DeletePlayerSkin();
+    return true;
+}
 
 float HeadingFromQuat(const float *q)
 {
@@ -2069,23 +2126,21 @@ void RemoveRemotePed(RemotePedSlot &slot)
         CPopulation::RemovePed(slot.ped);
     slot.ped = NULL;
     slot.id = 0xFFFF;
+    slot.skin = 0xFFFF;
 }
 
 }  // namespace
 
-extern "C" int PortSampApplySpawn(float x, float y, float z, float heading_radians, int skin,
+extern "C" int PortSampApplySpawn(float x, float y, float z, float heading_degrees, int skin,
                                   const int *weapons, const int *ammo)
 {
-    (void)skin;
-    (void)weapons;
-    (void)ammo;
-    PortLogInfo("game", "apply spawn: pos=%.2f %.2f %.2f heading=%.3f state=%u ped=%p", x, y, z,
-                heading_radians, (unsigned)gGameState, (void *)FindPlayerPed(0));
+    PortLogInfo("game", "apply spawn: pos=%.2f %.2f %.2f heading=%.3f skin=%d state=%u ped=%p", x, y, z,
+                heading_degrees, skin, (unsigned)gGameState, (void *)FindPlayerPed(0));
     if (gGameState != GS_PLAYING_GAME) {
         PortLogWarn("game", "apply spawn ignored: state=%u", (unsigned)gGameState);
         return 0;
     }
-    if (!isfinite(x) || !isfinite(y) || !isfinite(z) || !isfinite(heading_radians)) {
+    if (!isfinite(x) || !isfinite(y) || !isfinite(z) || !isfinite(heading_degrees)) {
         PortLogWarn("game", "apply spawn ignored: non-finite position");
         return 0;
     }
@@ -2093,6 +2148,16 @@ extern "C" int PortSampApplySpawn(float x, float y, float z, float heading_radia
     if (!ped) {
         PortLogWarn("game", "apply spawn ignored: no local ped");
         return 0;
+    }
+    ApplyLocalSkin(ped, skin);
+    if (weapons && ammo) {
+        ped->ClearWeapons();
+        for (int index = 0; index < 3; ++index) {
+            if (weapons[index] > 0 && ammo[index] > 0) {
+                ped->GiveWeapon((eWeaponType)weapons[index], (UInt32)ammo[index], false);
+                PortLogInfo("game", "apply spawn: weapon %d ammo %d", weapons[index], ammo[index]);
+            }
+        }
     }
     // open.mp sends 0,0,0 when the server has no class; keep the fallback spawn, but
     // mark the spawn handled so on-foot sync still starts.
@@ -2102,12 +2167,95 @@ extern "C" int PortSampApplySpawn(float x, float y, float z, float heading_radia
     }
 
     ped->Teleport(CVector(x, y, z), false);
-    ped->SetHeading(heading_radians);
+    ped->SetHeading(heading_degrees * 0.017453292519943295f);
     ped->m_nHealth = 100.0f;
     ped->m_nArmour = 0.0f;
     PortLogInfo("game", "apply spawn: CStreaming::LoadScene begin");
     CStreaming::LoadScene(CVector(x, y, z));
     PortLogInfo("game", "apply spawn: CStreaming::LoadScene done");
+    return 1;
+}
+
+extern "C" int PortSampApplyWorldState(const SampWorldState *state)
+{
+    if (!state || state->fields == 0)
+        return 1;
+    if (gGameState != GS_PLAYING_GAME)
+        return 0;
+    CPlayerPed *ped = FindPlayerPed(0);
+    if (!ped)
+        return 0;
+
+    PortLogInfo("game", "world state: fields=0x%x pos=%.2f %.2f %.2f skin=%d interior=%d",
+                (unsigned)state->fields, state->position[0], state->position[1], state->position[2],
+                state->skin, state->interior);
+
+    if (state->fields & SAMP_WORLD_SKIN)
+        ApplyLocalSkin(ped, state->skin);
+    if (state->fields & SAMP_WORLD_INTERIOR) {
+        int interior = state->interior;
+        if (interior < 0)
+            interior = 0;
+        if (interior > 255)
+            interior = 255;
+        CGame::currArea = interior;
+        ped->SetAreaCode((uint8)interior);
+    }
+    if (state->fields & SAMP_WORLD_POSITION) {
+        if (isfinite(state->position[0]) && isfinite(state->position[1]) &&
+            isfinite(state->position[2]) &&
+            (state->position[0] * state->position[0] + state->position[1] * state->position[1] >= 1.0f) &&
+            state->position[2] > -100.0f && state->position[2] < 1000.0f) {
+            const CVector position(state->position[0], state->position[1], state->position[2]);
+            ped->Teleport(position, false);
+            CStreaming::LoadScene(position);
+        }
+    }
+    if ((state->fields & SAMP_WORLD_HEADING) && isfinite(state->heading))
+        ped->SetHeading(state->heading);
+    if (state->fields & SAMP_WORLD_HEALTH) {
+        float health = state->health;
+        if (health < 1.0f)
+            health = 1.0f;
+        if (health > 100.0f)
+            health = 100.0f;
+        ped->m_nHealth = health;
+    }
+    if (state->fields & SAMP_WORLD_ARMOUR) {
+        float armour = state->armour;
+        if (armour < 0.0f)
+            armour = 0.0f;
+        if (armour > 100.0f)
+            armour = 100.0f;
+        ped->m_nArmour = armour;
+    }
+    if ((state->fields & SAMP_WORLD_INTERIOR) && !(state->fields & SAMP_WORLD_POSITION))
+        CStreaming::LoadScene(ped->GetPosition());
+    if (state->fields & SAMP_WORLD_TIME) {
+        int hour = state->hour;
+        int minute = state->minute;
+        if (hour < 0)
+            hour = 0;
+        if (hour > 23)
+            hour = 23;
+        if (minute < 0)
+            minute = 0;
+        if (minute > 59)
+            minute = 59;
+        CClock::SetGameClock((uint8)hour, (uint8)minute, CClock::GetGameClockDays());
+    }
+    if (state->fields & SAMP_WORLD_WEATHER)
+        CWeather::ForceWeatherNow((Int16)state->weather);
+    if (state->fields & SAMP_WORLD_CONTROLLABLE)
+        CPad::GetPad(0)->DisablePlayerControls = state->controllable ? 0 : 0xFF;
+    if (state->fields & SAMP_WORLD_MONEY) {
+        CWorld::Players[0].Score = state->money;
+        CWorld::Players[0].DisplayScore = state->money;
+        CHud::m_LastDisplayScore = state->money;
+        CHud::m_DisplayScoreState = CHud::ZONE_FORCE_ON;
+    }
+    if (state->fields & SAMP_WORLD_WANTED)
+        ped->SetWantedLevel(state->wanted);
     return 1;
 }
 
@@ -2171,17 +2319,20 @@ extern "C" void PortSampUpdateRemotePeds(const SampRemotePed *peds, int count)
                 continue;
 
             RemotePedSlot &slot = remotePedSlots[slot_index];
+            int model = incoming.skin > 0 && incoming.skin <= 311 ? (int)incoming.skin : (int)MODEL_MALE01;
             if (!slot.ped) {
-                CStreaming::RequestModel(MODEL_MALE01, STRFLAG_FORCE_LOAD | STRFLAG_DONTDELETE);
-                if (!CStreaming::HasModelLoaded(MODEL_MALE01))
-                    CStreaming::LoadAllRequestedModels(false);
-                if (!CStreaming::HasModelLoaded(MODEL_MALE01)) {
-                    PortLogWarn("game", "remote peds: model %d not loaded, skipped id=%u", (int)MODEL_MALE01,
+                if (!EnsurePedModelLoaded(model) && model != MODEL_MALE01) {
+                    PortLogWarn("game", "remote peds: skin model %d not loaded for id=%u, using %d",
+                                model, (unsigned)incoming.id, (int)MODEL_MALE01);
+                    model = MODEL_MALE01;
+                }
+                if (!EnsurePedModelLoaded(model)) {
+                    PortLogWarn("game", "remote peds: model %d not loaded, skipped id=%u", model,
                                 (unsigned)incoming.id);
                     continue;
                 }
 
-                CPed *ped = CPopulation::AddPed(PEDTYPE_CIVMALE, MODEL_MALE01,
+                CPed *ped = CPopulation::AddPed(PEDTYPE_CIVMALE, model,
                                                 CVector(incoming.position[0], incoming.position[1],
                                                         incoming.position[2]),
                                                 false);
@@ -2189,14 +2340,15 @@ extern "C" void PortSampUpdateRemotePeds(const SampRemotePed *peds, int count)
                     PortLogWarn("game", "remote peds: AddPed failed for id=%u", (unsigned)incoming.id);
                     continue;
                 }
-                PortLogInfo("game", "remote peds: created id=%u slot=%d ped=%p at %.2f %.2f %.2f",
-                            (unsigned)incoming.id, slot_index, (void *)ped, incoming.position[0],
+                PortLogInfo("game", "remote peds: created id=%u slot=%d ped=%p model=%d at %.2f %.2f %.2f",
+                            (unsigned)incoming.id, slot_index, (void *)ped, model, incoming.position[0],
                             incoming.position[1], incoming.position[2]);
                 ped->SetCharCreatedBy(MISSION_CHAR);
                 ped->m_nHealth = 100.0f;
                 ped->m_nArmour = 0.0f;
                 slot.ped = ped;
                 slot.id = incoming.id;
+                slot.skin = (uint16_t)model;
                 slot.x = incoming.position[0];
                 slot.y = incoming.position[1];
                 slot.z = incoming.position[2];
@@ -2205,6 +2357,17 @@ extern "C" void PortSampUpdateRemotePeds(const SampRemotePed *peds, int count)
                 slot.armour = incoming.armour;
                 ped->SetHeading(slot.heading);
             } else {
+                const int desired = incoming.skin > 0 && incoming.skin <= 311 ? (int)incoming.skin
+                                                                              : (int)MODEL_MALE01;
+                if (desired != slot.skin && EnsurePedModelLoaded(desired)) {
+                    slot.ped->SetModelIndex((uint32)desired);
+                    slot.skin = (uint16_t)desired;
+                    slot.ped->m_nHealth = incoming.health > 0.0f ? incoming.health : 100.0f;
+                    slot.health = incoming.health;
+                    slot.ped->m_nArmour = incoming.armour;
+                    slot.armour = incoming.armour;
+                    PortLogInfo("game", "remote peds: id=%u skin=%d", (unsigned)incoming.id, desired);
+                }
                 const float dx = incoming.position[0] - slot.x;
                 const float dy = incoming.position[1] - slot.y;
                 const float dz = incoming.position[2] - slot.z;

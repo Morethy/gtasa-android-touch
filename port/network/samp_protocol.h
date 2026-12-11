@@ -3,6 +3,7 @@
 #include <array>
 #include <cstddef>
 #include <cstdint>
+#include <string>
 #include <vector>
 
 namespace samp {
@@ -48,6 +49,8 @@ public:
     void write_float(float value);
     void write_bytes(const uint8_t* data, std::size_t size);
     void write_bytes(const std::vector<uint8_t>& data);
+    void write_dynstr8(const std::string& value);
+    void write_compressed_str(const std::string& value);
     void compressed_u16(uint16_t value);
     void compressed_u32(uint32_t value);
     void align();
@@ -74,6 +77,8 @@ public:
     bool read_norm_quat(float& w, float& x, float& y, float& z);
     bool read_vector(float& x, float& y, float& z);
     bool read_bytes(std::size_t size, std::vector<uint8_t>& value);
+    bool read_dynstr8(std::string& value);
+    bool read_compressed_str(std::string& value, std::size_t max_length = 255);
     bool read_body_bits(uint32_t count, std::vector<uint8_t>& value);
     bool read_compressed_u16(uint16_t& value);
     bool read_compressed_u32(uint32_t& value);
