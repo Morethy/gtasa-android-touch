@@ -141,17 +141,20 @@ jobs:
           PY
 
       - name: Name APK
+        id: name
         run: |
+          VERSION=$(sed -n "s/.*versionName '\(.*\)'.*/\1/p" port/android/app/build.gradle)
+          NAME="GTA-SA-Port-${VERSION}-touch.apk"
           mkdir -p dist
-          cp port/android/app/build/outputs/apk/release/app-release.apk \
-            dist/GTA-SA-Port-1.1.2-touch.apk
-          sha256sum dist/GTA-SA-Port-1.1.2-touch.apk
+          cp port/android/app/build/outputs/apk/release/app-release.apk "dist/$NAME"
+          sha256sum "dist/$NAME"
+          echo "file=$NAME" >> "$GITHUB_OUTPUT"
 
       - name: Upload APK
         uses: actions/upload-artifact@v4
         with:
           name: gtasa-android-apk
-          path: dist/GTA-SA-Port-1.1.2-touch.apk
+          path: dist/${{ steps.name.outputs.file }}
           if-no-files-found: error
 
       - name: Upload unstripped libraries
