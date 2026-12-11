@@ -555,6 +555,19 @@ void Session::run(std::string host, uint16_t port, std::string name) {
                 set_status("spawned:" + std::to_string(player_id));
                 push_event("system:Spawned as player " + std::to_string(player_id) + ".");
             }
+        } else if (rpc_id == 130) {
+            uint8_t reason = 0xFF;
+            const bool read = reader.read_u8(reason);
+            static const char* const reason_names[] = {
+                "ignore", "version mismatch", "bad name", "bad mod", "no player slot", "success",
+            };
+            const char* reason_name =
+                read && reason < sizeof(reason_names) / sizeof(reason_names[0])
+                    ? reason_names[reason]
+                    : "unknown";
+            PortLogError("samp", "server denied connection: reason=%u (%s) read=%d",
+                         (unsigned)reason, reason_name, read ? 1 : 0);
+            finish(std::string("server denied connection: ") + reason_name);
         } else if (rpc_id == 101) {
             uint16_t sender = 0xFFFF;
             uint8_t length = 0;
@@ -783,9 +796,11 @@ void Session::run(std::string host, uint16_t port, std::string name) {
                                     join_sent = true;
                                     join_time = now;
                                     PortLogInfo("samp",
-                                                "client join sent: name=%s version=%s key_len=%zu "
+                                                "client join sent: name=%s version=%s protocol=4057 "
+                                                "token=0x%08x challenge=0x%08x key_len=%zu "
                                                 "rpc_bytes=%zu",
-                                                name.c_str(), kJoinVersion, sizeof(kJoinKey) - 1,
+                                                name.c_str(), kJoinVersion, (unsigned)token,
+                                                (unsigned)join_token, sizeof(kJoinKey) - 1,
                                                 rpc.size());
                                 }
                             } else if (packet_id == kRpc) {

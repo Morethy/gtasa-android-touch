@@ -146,8 +146,7 @@ bool Client::join(const std::string& host, uint16_t port, const std::string& nam
     bool joined = false;
     uint16_t player_id = 0xFFFF;
     uint32_t token = 0;
-    auto join_time = std::chrono::steady_clock::now();
-    const auto deadline = join_time + std::chrono::milliseconds(timeout_ms);
+    const auto deadline = started + std::chrono::milliseconds(timeout_ms);
 
     PortLogInfo("samptest", "sending initial open connection request");
     if (!send_packet(socket_, {kOpenConnectionRequest, 0, 0}, port_))
@@ -163,18 +162,8 @@ bool Client::join(const std::string& host, uint16_t port, const std::string& nam
                 continue;
             return finish("poll failed");
         }
-        if (ready == 0) {
-            if (join_sent &&
-                std::chrono::steady_clock::now() - join_time > std::chrono::seconds(5)) {
-                const auto waited = std::chrono::duration_cast<std::chrono::milliseconds>(
-                                        std::chrono::steady_clock::now() - join_time)
-                                        .count();
-                PortLogError("samptest", "no join RPC within %lld ms of sending join",
-                             (long long)waited);
-                return finish("no join RPC");
-            }
+        if (ready == 0)
             continue;
-        }
 
         uint8_t buffer[4096];
         const ssize_t received = recv(socket_, buffer, sizeof(buffer), 0);
@@ -278,8 +267,10 @@ bool Client::join(const std::string& host, uint16_t port, const std::string& nam
                     if (!send_reliable(writer.data()))
                         return finish("cannot send client join");
                     join_sent = true;
-                    join_time = std::chrono::steady_clock::now();
-                    PortLogInfo("samptest", "client join sent rpc_bytes=%zu", rpc.size());
+                    PortLogInfo("samptest",
+                                "client join sent protocol=4057 token=0x%08x challenge=0x%08x "
+                                "rpc_bytes=%zu",
+                                (unsigned)token, (unsigned)(token ^ 4057), rpc.size());
                 }
                 accepted = true;
             } else if (packet_id == kRpc) {
@@ -291,6 +282,22 @@ bool Client::join(const std::string& host, uint16_t port, const std::string& nam
                     reader.read_compressed_u32(bit_length)) {
                     PortLogInfo("samptest", "rx rpc id=%u bits=%u", (unsigned)rpc_id,
                                 (unsigned)bit_length);
+                    if (rpc_id == 130) {
+                        uint8_t reason = 0xFF;
+                        const bool read = reader.read_u8(reason);
+                        static const char* const reason_names[] = {
+                            "ignore", "version mismatch", "bad name", "bad mod",
+                            "no player slot", "success",
+                        };
+                        const char* reason_name =
+                            read && reason < sizeof(reason_names) / sizeof(reason_names[0])
+                                ? reason_names[reason]
+                                : "unknown";
+                        PortLogError("samptest",
+                                     "server denied connection: reason=%u (%s) read=%d",
+                                     (unsigned)reason, reason_name, read ? 1 : 0);
+                        return finish(std::string("server denied connection: ") + reason_name);
+                    }
                     if (rpc_id == 128 || rpc_id == 139) {
                         PortLogInfo("samptest", "join confirmed by RPC %u", (unsigned)rpc_id);
                         joined = true;

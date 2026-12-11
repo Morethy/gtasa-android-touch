@@ -18,8 +18,8 @@ Last updated: 2026-12-11
 
 - Repo: `/root/gtasa-touch-controls` (GitHub `Morethy/gtasa-android-touch`).
 - Branch: `samp-server-ci`.
-- Working tree: `1.1.5`, `versionCode 28`, `PORT_VERSION "1.1.5-touch"` (diagnostic logging build).
-- Delivered APK: `/sdcard/GTA-SA-Port-1.1.5-touch.apk`.
+- Working tree: `1.1.6`, `versionCode 29`, `PORT_VERSION "1.1.6-touch"` (camera crash fix + join-denial logging; build pending).
+- Last delivered APK: `/sdcard/GTA-SA-Port-1.1.5-touch.apk`.
   - SHA-256: `bb084aa67e917956fed48620d10aab62eb2ac661b6e73096b0dffbdaa4c607d7`
   - CI run `48754400153`; signed APK verification passed in CI.
 - Last 1.1.4 APK: `/sdcard/GTA-SA-Port-1.1.4-touch.apk`.
@@ -46,11 +46,12 @@ Last updated: 2026-12-11
 ### Networking
 
 - `port/network/samp_client.{h,cpp}`: blocking join probe used by the launcher test.
-  - Sends `0.3.7-R2` join, waits for RPC 128/139.
-  - Current bug: after sending join it gives up after only 5 seconds (`no join RPC`).
+  - Sends `0.3.7-R2` join, waits for RPC 128/139, and now decodes RPC 130 denial reasons.
+  - The separate 5 s post-join cutoff was removed; the caller's full 30 s timeout applies.
 - `port/network/samp_session.{h,cpp}`:
   - Background join/session thread; handles open/auth/accept, sends client join, handles RPC 128/139, spawn, chat, remote player packet 207.
   - Gives up 20 seconds after join with `no init game`.
+  - RPC 130 is decoded as the server's connection-denial reason before packet 32/33 closes the socket.
   - Packet 32/33 calls `finish("server closed the connection")`.
 - `port/network/samp_protocol.h`, `samp_tables.*`: SA-MP RakNet transport, auth, protocol constants.
 - Target reported by user: `195.18.10.190:5568`, name `poarthy`.
@@ -82,26 +83,37 @@ Last updated: 2026-12-11
 - Cause: `samp_client.cpp:147` aborts 5 seconds after sending the join. The server's init flood takes longer than that.
 - Dead end: server/protocol incompatibility. The server accepts our SA-MP 0.3.7-R2 join and sends RPC 139.
 
-### Confirmed: 1.1.4 crashes on startup
+### Confirmed: startup crash is a null player in the camera update
 
-- `port.log` shows repeated:
-  - `*** CRASH: signal 11 code 1 fault 0x52 pc 0x...d4c state 8 frame 0`
-- `state 8` is `GS_INIT_PLAYING_GAME`; crash happens before the first state trace / first frame.
-- Crash PC low 12 bits are consistently `0xd4c`; fault address is `0x52`.
-- Symbolizing the extracted `libmain.so` (from the APK) leaves two instructions that read `[reg,#0x52]` at an address ending in `0xd4c`:
-  - `CEntity::RegisterReference(CEntity**)` at `0x4cad4c`: `ldrb w8, [x0,#0x52]` (null `this`).
-  - `CCarCtrl::SwitchBetweenPhysicsAndGhost(CVehicle*)` at `0x3d2d4c`: `ldrb w8, [x19,#0x52]` (null vehicle).
-- `CEntity::RegisterReference` is the stronger candidate because it is called during entity setup; the crash is in the direct-join `GS_INIT_PLAYING_GAME` path.
-- 1.1.3 did not have `PortMultiplayerMode()` or the direct jump to `GS_INIT_PLAYING_GAME` / `StartMultiplayerPlayer()`; its logs reached state 9 and loaded a save.
-- Suspicious new call: `CStreaming::LoadScene(spawn)` inside `StartMultiplayerPlayer()` while still in state 8, before `gGameState = GS_PLAYING_GAME`. `CGame::Initialise` also normally creates the player inside `StartTestScript` before `Init3`; direct mode skips that and creates the player only after `InitialiseGame()` returns.
-- No usable Android backtrace: `port/android/platform/android_compat.c` provides empty stubs for `backtrace()`/`backtrace_symbols_fd()`, and the crash handler logs `base 0x0`.
+- 1.1.5 `port.log` fully symbolized the 1.1.4 crash:
+  - `*** CRASH: signal 11 (SEGV_MAPERR) code 1 fault 0x52 pc 0x762710eb5c state 8 frame 0`
+  - module base `0x7626c42000`; PC offset `0x4ccb5c` = `CEntity::RegisterReference(CEntity**)`
+  - caller `CCamera::UpdateTargetEntity()+0x1a8`, then `CCamera::Process`, `CGame::Initialise`, `InitialiseGame`, `gtasa_main`
+  - `x0=0`, fault `0x52`, instruction `ldrb w8, [x0,#0x52]` = null `this`
+- Root cause: MP mode skips `CTheScripts::StartTestScript()`, so no player exists when `CGame::Initialise` calls `TheCamera.Process()`. `UpdateTargetEntity` registers `FindPlayerPed()` with `REGREF`, and that null reach is the crash.
+- `StartMultiplayerPlayer()` never ran in 1.1.4/1.1.5 because `InitialiseGame()` crashed before returning.
+- Fix applied: `CGame::Initialise` and `CGame::ReInitGameObjectVariables` now run `TheCamera.Process()` only when `!PortMultiplayerMode()`. The player is created by `StartMultiplayerPlayer()` after `InitialiseGame()` and the camera processes on subsequent game frames.
+
+### Confirmed: RPC 130 is a server connection denial
+
+- 1.1.5 session log order after the ClientJoin:
+  - `rx packet id=0x06 size=5` (`ID_INTERNAL_PING`)
+  - `rx packet id=0x29 size=1` (41, `ID_RECEIVED_STATIC_DATA`)
+  - `rx packet id=0x17 size=1` (23, `ID_DETECT_LOST_CONNECTIONS`)
+  - `rx rpc #1 id=130 bits=8 bytes=4` -> previously `unhandled RPC id=130`
+  - `rx packet id=0x20 size=1` (32, `ID_DISCONNECTION_NOTIFICATION`)
+  - `server closed the connection (packet id=32)`
+- open.mp sends RPC 130 only when `OnPeerConnect` returns a non-success result: one byte is the `NewConnectionResult` reason (`1` version mismatch, `2` bad name, `3` bad mod, `4` no player slot).
+- Therefore packet 32 is the server completing a deliberate denial, not an independent transport timeout or activity restart.
+- 1.1.6 decodes and logs the reason in both `samp_session` and the launcher `samp_client`, and logs the join token/challenge (`protocol=4057`).
+- To identify the exact reason, run `TEST SERVER` or `JOIN SERVER` with 1.1.6 and read the new `server denied connection: reason=N (...)` line.
 
 ### Confirmed: game session reports “server closed”
 
 - User sees the game leave after a few seconds with `server closed`.
-- `samp_session.cpp:681` maps reliable packet IDs 32/33 to `server closed the connection`.
-- Not yet proven whether the server itself disconnects this client, or whether the crash handler / activity restart produces the message; the 1.1.4 startup crash must be fixed first.
-- The Python probe receives no 32/33 from the same server, so the server is not universally closing SA-MP joins.
+- The 1.1.5 log proves the server deliberately denied the join with RPC 130 (reason byte still to be decoded), then sent packet 32.
+- This is separate from the startup crash: the session thread received the denial while `InitialiseGame()` was crashing on the null player.
+- The Python probe reaches RPC 139 against the same server, so the server is not universally closing SA-MP joins; compare the 1.1.6 denial reason with the probe.
 
 ### Dead ends / ruled out
 
@@ -128,19 +140,24 @@ Last updated: 2026-12-11
 - Diagnostic logging implemented and delivered as 1.1.5: shared logger, crash-handler symbolization/registers/unwind, startup and state checkpoints, packet-level network logs, JNI/Java lifecycle logs; version bumped to `1.1.5` / `versionCode 28`.
 - First CI run of 1.1.5 failed: `osw_linux.cpp` is built as `gnu++98`, so the new `std::chrono`/lambda timing did not compile; replaced with `clock_gettime(CLOCK_MONOTONIC)` helpers. Second run (`48754400153`) succeeded.
 - `port/network/CMakeLists.txt`, the Android CMake and the CI test build carry the `port/` include path for `debug_log.h`.
+- 1.1.6 changes (unbuilt at the time of writing):
+  - `src/Game/Core/Game.cpp`: skip `TheCamera.Process()` in MP in `CGame::Initialise` and `CGame::ReInitGameObjectVariables`, fixing the null-player crash.
+  - `samp_session.cpp`: handle RPC 130, log the denial reason and join token/challenge.
+  - `samp_client.cpp`: remove the separate 5 s post-join cutoff (use the full 30 s timeout), handle RPC 130, log the join token/challenge.
+  - Version `1.1.6` / `versionCode 29`.
 
 ## 5. Current Status & Next Steps
 
 ### Status
 
-- Direct-join client builds and installs, but 1.1.4 crashes in `GS_INIT_PLAYING_GAME` before joining.
-- Launcher join test times out too early; real server's join init flood is longer than 5 seconds.
-- Game-session “server closed” still unresolved; likely separate from the launcher timeout.
-- 1.1.5 logging build is built, signed, downloaded and copied to `/sdcard/GTA-SA-Port-1.1.5-touch.apk`; awaiting a device run and the returned `port.log`.
+- 1.1.5 diagnostic logging is delivered and the returned `port.log` proved two things: the startup crash is a null-player camera update, and the server denies the join with RPC 130 before packet 32.
+- The 1.1.6 crash fix and denial logging are in the working tree and compile locally; the Android/CI build is next.
+- Game-session denial reason is still unknown until the 1.1.6 log; possible reasons are version mismatch, bad name, or no player slot.
+- Launcher join test no longer has the 5 s post-join cutoff; it waits up to the caller's 30 s and reports RPC 130 reasons.
 
-### Log capture steps (1.1.5)
+### Log capture steps (1.1.6)
 
-1. Install `GTA-SA-Port-1.1.5-touch.apk` from CI.
+1. Install `GTA-SA-Port-1.1.6-touch.apk` from CI.
 2. Clear the old log: `: > /sdcard/GTASA.z2p/port.log` (or delete `port.log` in the game folder).
 3. Optional device-side logcat clear: `adb logcat -c` (if adb is available).
 4. Launch the app, use `TEST SERVER`, then `JOIN SERVER`, and let it crash or show `server closed`.
@@ -149,10 +166,11 @@ Last updated: 2026-12-11
 
 ### Immediate next actions
 
-1. Install 1.1.5 and reproduce the crash/`server closed` on `195.18.10.190:5568`.
-2. Collect `port.log` + logcat as described above.
-3. Fix the startup crash using the crashing PC/module offset and the last checkpoint line.
-4. Fix the join timeout.
-   - Raise `samp_client` join wait from 5 s to at least 20–30 s (or until RPC 139), matching the session.
-   - Better: keep ACKing and wait for RPC 139 without a short post-join cutoff.
-5. Rebuild through CI, retest, and keep this file updated with every new finding and code change.
+1. Build 1.1.6 via CI, download it, verify the signature, and copy it to `/sdcard`.
+2. Run `TEST SERVER` first: it now logs the RPC 130 denial reason without starting the game.
+3. Run `JOIN SERVER` to confirm the startup crash is gone and collect the new `port.log`.
+4. Use the denial reason:
+   - `1 version mismatch`: compare our token/challenge and protocol 4057 with the probe; check the server's `network.allow_037_clients` and artwork settings.
+   - `2 bad name`: try a different player name.
+   - `4 no player slot`: the server was full when the phone joined; retry or use another server.
+5. Keep this file updated with the CI run, APK hash, denial reason, and next crash/checkpoint.
