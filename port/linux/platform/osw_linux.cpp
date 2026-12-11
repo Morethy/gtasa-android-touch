@@ -25,6 +25,7 @@
 #include "samp_game_bridge.h"
 #include "Core/ModelIds.h"
 #include "Core/Pools.h"
+#include "Peds/copped.h"
 #include "Peds/population.h"
 #include "Renderer/Streaming.h"
 #endif
