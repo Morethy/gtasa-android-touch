@@ -146,7 +146,7 @@ Last updated: 2026-12-11
 - First CI run of 1.1.5 failed: `osw_linux.cpp` is built as `gnu++98`, so the new `std::chrono`/lambda timing did not compile; replaced with `clock_gettime(CLOCK_MONOTONIC)` helpers. Second run (`48754400153`) succeeded.
 - `port/network/CMakeLists.txt`, the Android CMake and the CI test build carry the `port/` include path for `debug_log.h`.
 - 1.1.7 built: CI run `48763352226` succeeded; protocol test `48763325224` succeeded; APK delivered and signature-verified locally.
-- 1.1.8 work in progress:
+- 1.1.8 built and delivered: CI `48780477196` succeeded, protocol test `48780448673` succeeded. APK `/sdcard/GTA-SA-Port-1.1.8-touch.apk`, SHA-256 `b7d397d85f75659fca28177297e86de7d944a3c72ef0239f06641755cdb1cab6`, 12,316,605 bytes, V2 signer `CN=GTA SA Port Touch, O=Morethy, C=US` (`ceef78e5...c41587`).
   - `samp_protocol`: RakNet Huffman table/tree plus `read_compressed_str`/`write_compressed_str`, `read_dynstr8`/`write_dynstr8`; round-trip tests pass.
   - `samp_session`: handles RPC 61 dialog (incl. compressed body), queues RPC 62 responses, retries RequestClass, and decodes RPC 12/14/15/18/19/20/29/66/68/72/94/103/128/129/133/137/138/152/153/156.
   - `samp_game_bridge`/JNI: `SampWorldState` plus skin, position, heading, health, armour, interior, time, weather, controllable, money, wanted; remote peds take their server skin.
@@ -154,7 +154,7 @@ Last updated: 2026-12-11
   - `Game.cpp`: MP skips scripts, population, car generators, entry exits, garages, gang wars, wanted decay, conversations and random traffic.
   - Java: `SampChatView` (outlined, 10 lines, 10 s fade), hidden `EditText` chat input, `SampDialogView` overlay, dialog polling and RPC 62 submission; `adjustResize` for the keyboard.
   - Live host probe against `svr.alphasamp.ir:7777` decoded the real RPC 61 login dialog: `id=2 style=1 title={ed974c}Register buttons=Next/Cancel body=372 bytes` (body is the Persian registration prompt). The client queued and sent RPC 62 (`response=0`), and the server closed the session, as expected for a cancelled registration. This confirms the Huffman decoder, dialog layout and RPC 62 path against a real server.
-  - Version `1.1.8` / `versionCode 31`; host tests pass; not yet built.
+  - Version `1.1.8` / `versionCode 31`; host tests pass; built and signature-verified.
 - 1.1.7 changes:
   - `src/Game/Core/Game.cpp`: skip `TheCamera.Process()` in MP in `CGame::Initialise` and `CGame::ReInitGameObjectVariables`, fixing the null-player crash.
   - `samp_session.cpp`: handle RPC 130, log the denial reason and join token/challenge; return from the session loop immediately after `finish()` closes the socket, so the denial status is not replaced by `cannot send ack`.
@@ -167,7 +167,7 @@ Last updated: 2026-12-11
 
 - 1.1.5 diagnostic logging is delivered and the returned `port.log` proved two things: the startup crash is a null-player camera update, and the server denies the join with RPC 130 before packet 32.
 - 1.1.7 is delivered; the device log showed session 0 joined and spawned (skin 170), and session 1 received the alphasamp login dialog (RPC 61) but was kicked because the client could not answer it.
-- 1.1.8 implements the login dialog response path, server skin/world state, and removes SP population/entry-exit systems. A host probe decoded the alphasamp registration dialog and sent RPC 62; awaiting a CI build and device run.
+- 1.1.8 is built: CI `48780477196` and protocol test `48780448673` succeeded. It implements the login dialog response path, server skin/world state, and removes SP population/entry-exit systems. A host probe decoded the alphasamp registration dialog and sent RPC 62; awaiting the device run.
 - Invisible CJ is expected to be fixed by applying the server skin and clearing `m_pSkinTexture` for non-zero skins; still to be confirmed on the device.
 - Launcher join test no longer has the 5 s post-join cutoff; it waits up to the caller's 30 s and reports RPC 130 reasons.
 
@@ -182,11 +182,11 @@ Last updated: 2026-12-11
 
 ### Immediate next actions
 
-1. Build 1.1.8 in CI; install/update to `/sdcard/GTA-SA-Port-1.1.8-touch.apk`.
+1. Install/update `/sdcard/GTA-SA-Port-1.1.8-touch.apk` (already built; CI `48780477196`).
 2. Clear `port.log`, join the alphasamp server, and check:
    - `RPC 61 dialog ... body=...` decodes the real login dialog (already reproduced on the host: `id=2 style=1 title=Register body=372`).
    - `RPC 62 dialog response ...` is sent after pressing Login/Register.
    - `world update ... skin=...` and `local skin: model ... applied` appear.
    - No `CPopulation` NPCs or yellow entry-exit markers remain.
 3. If the dialog body is garbled, compare the Huffman decoder against the raw RPC 61 payload; if the server uses a custom model (DL), add the missing `CustomModelID` fields for RPC 68/128.
-4. Keep this file updated with the CI run, APK hash, and device result.
+4. Keep this file updated with the device result; if this build is good, remove the temporary `svr.alphasamp.ir` live-probe artifact notes and tag the release.
