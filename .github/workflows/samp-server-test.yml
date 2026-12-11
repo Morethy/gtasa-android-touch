@@ -1,0 +1,117 @@
+name: SA-MP server protocol test
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [samp-server-ci]
+    paths:
+      - '.github/workflows/samp-server-test.yml'
+      - 'tools/samp_probe.py'
+
+permissions:
+  contents: read
+
+jobs:
+  server:
+    name: open.mp 0.3.7 join test
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install 32-bit runtime
+        run: |
+          sudo dpkg --add-architecture i386
+          sudo apt-get update
+          sudo apt-get install -y libc6:i386 libstdc++6:i386 libatomic1:i386 libgcc-s1:i386
+
+      - name: Restore server bundle
+        id: server-cache
+        uses: actions/cache@v4
+        with:
+          path: .cache/openmp-server
+          key: openmp-1.6.7.3218-linux-x86-v1
+
+      - name: Download and prepare server
+        if: steps.server-cache.outputs.cache-hit != 'true'
+        run: |
+          set -euo pipefail
+          rm -rf /tmp/openmp-extract
+          mkdir -p /tmp/openmp-extract
+          curl -fL --retry 5 --retry-delay 3 \
+            -o /tmp/openmp.tar.gz \
+            https://github.com/openmultiplayer/open.mp/releases/download/v1.6.7.3218/open.mp-linux-x86.tar.gz
+          tar -xzf /tmp/openmp.tar.gz -C /tmp/openmp-extract
+          server_dir=$(dirname "$(find /tmp/openmp-extract -type f -name omp-server | head -1)")
+          test -n "$server_dir"
+          mkdir -p .cache/openmp-server
+          cp -a "$server_dir"/. .cache/openmp-server/
+          test -x .cache/openmp-server/omp-server
+
+      - name: Configure server
+        run: |
+          python3 - .cache/openmp-server/config.json <<'PY'
+          import json
+          import sys
+
+          path = sys.argv[1]
+          with open(path) as handle:
+              config = json.load(handle)
+          config["announce"] = False
+          config["enable_query"] = True
+          config["max_players"] = 10
+          config["password"] = ""
+          config["artwork"]["enable"] = False
+          config["network"]["bind"] = "127.0.0.1"
+          config["network"]["port"] = 7777
+          config["network"]["allow_037_clients"] = True
+          config["network"]["use_omp_encryption"] = False
+          config["pawn"]["main_scripts"] = []
+          config["logging"]["log_queries"] = True
+          config["logging"]["log_cookies"] = True
+          config["logging"]["log_connection_messages"] = True
+          with open(path, "w") as handle:
+              json.dump(config, handle, indent=4)
+          PY
+
+      - name: Start server
+        run: |
+          set -euo pipefail
+          cd .cache/openmp-server
+          ./omp-server > server.out 2>&1 &
+          echo $! > server.pid
+          for _ in $(seq 1 30); do
+            grep -q "Legacy Network started" server.out && break
+            sleep 1
+          done
+          grep -q "Legacy Network started" server.out
+          tail -20 server.out
+
+      - name: Fetch auth table source
+        run: |
+          git clone --depth 1 --branch v1.6.7.3218 \
+            https://github.com/openmultiplayer/open.mp /tmp/openmp-src
+          git -C /tmp/openmp-src submodule update --init --depth 1 lib/RakNet
+
+      - name: Run join probe
+        run: |
+          SAMPRakNet=/tmp/openmp-src/lib/RakNet/SAMPRakNet.cpp \
+            timeout 90 python3 tools/samp_probe.py 127.0.0.1 7777
+
+      - name: Server log
+        if: always()
+        run: tail -100 .cache/openmp-server/server.out || true
+
+      - name: Upload server bundle
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: openmp-server-1.6.7.3218
+          path: .cache/openmp-server
+          if-no-files-found: warn
+          retention-days: 90
+
+      - name: Stop server
+        if: always()
+        run: kill "$(cat .cache/openmp-server/server.pid)" || true
