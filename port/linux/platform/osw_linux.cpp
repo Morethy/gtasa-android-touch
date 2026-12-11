@@ -21,6 +21,12 @@
 
 #if defined(__ANDROID__)
 #include <SDL_system.h>
+
+#include "samp_game_bridge.h"
+#include "Core/ModelIds.h"
+#include "Core/Pools.h"
+#include "Peds/population.h"
+#include "Renderer/Streaming.h"
 #endif
 
 #include <execinfo.h>
@@ -1908,6 +1914,172 @@ extern "C" int PortLocalPlayerSnapshot(float *out)
     out[10] = ped->GetHealth();
     out[11] = ped->m_nArmour;
     return 1;
+}
+
+namespace {
+
+const int kMaxRemotePeds = 64;
+
+struct RemotePedSlot
+{
+    uint16_t id;
+    CPed *ped;
+    float x;
+    float y;
+    float z;
+    float heading;
+    float health;
+    float armour;
+};
+
+RemotePedSlot remotePedSlots[kMaxRemotePeds];
+
+float HeadingFromQuat(const float *q)
+{
+    return atan2f(2.0f * (q[3] * q[2] + q[0] * q[1]),
+                  1.0f - 2.0f * (q[1] * q[1] + q[2] * q[2]));
+}
+
+void RemoveRemotePed(RemotePedSlot &slot)
+{
+    if (slot.ped && CPools::GetPedPool().IsValidPtr(slot.ped))
+        CPopulation::RemovePed(slot.ped);
+    slot.ped = NULL;
+    slot.id = 0xFFFF;
+}
+
+}  // namespace
+
+extern "C" int PortSampApplySpawn(float x, float y, float z, float heading_radians, int skin,
+                                  const int *weapons, const int *ammo)
+{
+    (void)skin;
+    (void)weapons;
+    (void)ammo;
+    if (gGameState != GS_PLAYING_GAME)
+        return 0;
+    if (!isfinite(x) || !isfinite(y) || !isfinite(z) || !isfinite(heading_radians))
+        return 0;
+
+    CPlayerPed *ped = FindPlayerPed(0);
+    if (!ped)
+        return 0;
+
+    ped->Teleport(CVector(x, y, z), false);
+    ped->SetHeading(heading_radians);
+    ped->m_nHealth = 100.0f;
+    ped->m_nArmour = 0.0f;
+    return 1;
+}
+
+extern "C" void PortSampClearRemotePeds(void)
+{
+    for (int index = 0; index < kMaxRemotePeds; ++index) {
+        if (remotePedSlots[index].ped)
+            RemoveRemotePed(remotePedSlots[index]);
+    }
+}
+
+extern "C" void PortSampUpdateRemotePeds(const SampRemotePed *peds, int count)
+{
+    if (gGameState != GS_PLAYING_GAME) {
+        PortSampClearRemotePeds();
+        return;
+    }
+
+    for (int index = 0; index < kMaxRemotePeds; ++index) {
+        if (remotePedSlots[index].ped &&
+            !CPools::GetPedPool().IsValidPtr(remotePedSlots[index].ped)) {
+            remotePedSlots[index].ped = NULL;
+            remotePedSlots[index].id = 0xFFFF;
+        }
+    }
+
+    bool seen[kMaxRemotePeds] = {};
+    if (peds) {
+        for (int ped_index = 0; ped_index < count; ++ped_index) {
+            const SampRemotePed &incoming = peds[ped_index];
+            if (incoming.id == 0xFFFF)
+                continue;
+
+            int slot_index = -1;
+            for (int index = 0; index < kMaxRemotePeds; ++index) {
+                if (remotePedSlots[index].ped && remotePedSlots[index].id == incoming.id) {
+                    slot_index = index;
+                    break;
+                }
+            }
+
+            if (slot_index < 0) {
+                for (int index = 0; index < kMaxRemotePeds; ++index) {
+                    if (!remotePedSlots[index].ped) {
+                        slot_index = index;
+                        break;
+                    }
+                }
+            }
+            if (slot_index < 0)
+                continue;
+
+            RemotePedSlot &slot = remotePedSlots[slot_index];
+            if (!slot.ped) {
+                CStreaming::RequestModel(MODEL_MALE01, STRFLAG_FORCE_LOAD | STRFLAG_DONTDELETE);
+                if (!CStreaming::HasModelLoaded(MODEL_MALE01))
+                    CStreaming::LoadAllRequestedModels(false);
+                if (!CStreaming::HasModelLoaded(MODEL_MALE01))
+                    continue;
+
+                CPed *ped = CPopulation::AddPed(PEDTYPE_CIVMALE, MODEL_MALE01,
+                                                CVector(incoming.position[0], incoming.position[1],
+                                                        incoming.position[2]),
+                                                false);
+                if (!ped)
+                    continue;
+                ped->SetCharCreatedBy(MISSION_CHAR);
+                ped->m_nHealth = 100.0f;
+                ped->m_nArmour = 0.0f;
+                slot.ped = ped;
+                slot.id = incoming.id;
+                slot.x = incoming.position[0];
+                slot.y = incoming.position[1];
+                slot.z = incoming.position[2];
+                slot.heading = HeadingFromQuat(incoming.rotation);
+                slot.health = incoming.health;
+                slot.armour = incoming.armour;
+                ped->SetHeading(slot.heading);
+            } else {
+                const float dx = incoming.position[0] - slot.x;
+                const float dy = incoming.position[1] - slot.y;
+                const float dz = incoming.position[2] - slot.z;
+                const float heading = HeadingFromQuat(incoming.rotation);
+                if (dx * dx + dy * dy + dz * dz > 0.0025f ||
+                    fabsf(heading - slot.heading) > 0.01f) {
+                    slot.ped->Teleport(
+                        CVector(incoming.position[0], incoming.position[1], incoming.position[2]),
+                        false);
+                    slot.ped->SetHeading(heading);
+                    slot.x = incoming.position[0];
+                    slot.y = incoming.position[1];
+                    slot.z = incoming.position[2];
+                    slot.heading = heading;
+                }
+                if (fabsf(incoming.health - slot.health) > 0.5f) {
+                    slot.ped->m_nHealth = incoming.health > 0.0f ? incoming.health : 1.0f;
+                    slot.health = incoming.health;
+                }
+                if (fabsf(incoming.armour - slot.armour) > 0.5f) {
+                    slot.ped->m_nArmour = incoming.armour;
+                    slot.armour = incoming.armour;
+                }
+            }
+            seen[slot_index] = true;
+        }
+    }
+
+    for (int index = 0; index < kMaxRemotePeds; ++index) {
+        if (remotePedSlots[index].ped && !seen[index])
+            RemoveRemotePed(remotePedSlots[index]);
+    }
 }
 #endif
 

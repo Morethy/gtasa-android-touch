@@ -2,6 +2,7 @@
 
 #include "samp_tables.h"
 
+#include <cmath>
 #include <cstring>
 
 namespace samp {
@@ -216,6 +217,66 @@ bool BitReader::read_u32(uint32_t& value) {
     if (!read_u16(low) || !read_u16(high))
         return false;
     value = static_cast<uint32_t>(low | (high << 16));
+    return true;
+}
+
+bool BitReader::read_float(float& value) {
+    uint32_t bits = 0;
+    if (!read_u32(bits))
+        return false;
+    std::memcpy(&value, &bits, sizeof(value));
+    return true;
+}
+
+bool BitReader::read_norm_quat(float& w, float& x, float& y, float& z) {
+    bool w_negative = false;
+    bool x_negative = false;
+    bool y_negative = false;
+    bool z_negative = false;
+    uint16_t x_bits = 0;
+    uint16_t y_bits = 0;
+    uint16_t z_bits = 0;
+    if (!read_bit(w_negative) || !read_bit(x_negative) || !read_bit(y_negative) ||
+        !read_bit(z_negative) || !read_u16(x_bits) || !read_u16(y_bits) ||
+        !read_u16(z_bits))
+        return false;
+
+    x = static_cast<float>(x_bits) / 65535.0f;
+    y = static_cast<float>(y_bits) / 65535.0f;
+    z = static_cast<float>(z_bits) / 65535.0f;
+    if (x_negative)
+        x = -x;
+    if (y_negative)
+        y = -y;
+    if (z_negative)
+        z = -z;
+
+    float difference = 1.0f - x * x - y * y - z * z;
+    if (difference < 0.0f)
+        difference = 0.0f;
+    w = std::sqrt(difference);
+    if (w_negative)
+        w = -w;
+    return true;
+}
+
+bool BitReader::read_vector(float& x, float& y, float& z) {
+    float magnitude = 0.0f;
+    if (!read_float(magnitude))
+        return false;
+    if (magnitude <= 0.00001f) {
+        x = y = z = 0.0f;
+        return true;
+    }
+
+    uint16_t x_bits = 0;
+    uint16_t y_bits = 0;
+    uint16_t z_bits = 0;
+    if (!read_u16(x_bits) || !read_u16(y_bits) || !read_u16(z_bits))
+        return false;
+    x = (static_cast<float>(x_bits) / 32767.5f - 1.0f) * magnitude;
+    y = (static_cast<float>(y_bits) / 32767.5f - 1.0f) * magnitude;
+    z = (static_cast<float>(z_bits) / 32767.5f - 1.0f) * magnitude;
     return true;
 }
 

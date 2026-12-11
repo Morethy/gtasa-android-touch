@@ -30,6 +30,99 @@ uint32_t read_u32(const uint8_t* data) {
     return static_cast<uint32_t>(read_u16(data) | (read_u16(data + 2) << 16));
 }
 
+uint64_t steady_ms() {
+    return static_cast<uint64_t>(
+        std::chrono::duration_cast<std::chrono::milliseconds>(
+            std::chrono::steady_clock::now().time_since_epoch())
+            .count());
+}
+
+float percent_from_nibble(uint8_t value) {
+    if (value == 0x0F)
+        return 100.0f;
+    if (value == 0)
+        return 0.0f;
+    return static_cast<float>(value) * 7.0f;
+}
+
+bool parse_remote_player(const std::vector<uint8_t>& payload, uint16_t local_id,
+                         RemotePlayer& player) {
+    BitReader reader(payload);
+    uint8_t packet_id = 0;
+    uint16_t player_id = 0xFFFF;
+    uint16_t value = 0;
+    bool has = false;
+
+    if (!reader.read_u8(packet_id) || packet_id != 207 || !reader.read_u16(player_id))
+        return false;
+    if (player_id == local_id || player_id == 0xFFFF)
+        return false;
+
+    player = RemotePlayer();
+    player.id = player_id;
+
+    if (!reader.read_bit(has))
+        return false;
+    if (has && !reader.read_u16(value))
+        return false;
+    if (!reader.read_bit(has))
+        return false;
+    if (has && !reader.read_u16(value))
+        return false;
+    if (!reader.read_u16(value))
+        return false;
+
+    float w = 0.0f;
+    float x = 0.0f;
+    float y = 0.0f;
+    float z = 0.0f;
+    if (!reader.read_float(player.position[0]) || !reader.read_float(player.position[1]) ||
+        !reader.read_float(player.position[2]) || !reader.read_norm_quat(w, x, y, z))
+        return false;
+    player.rotation[0] = x;
+    player.rotation[1] = y;
+    player.rotation[2] = z;
+    player.rotation[3] = w;
+
+    uint8_t health_armour = 0;
+    uint8_t weapon = 0;
+    uint8_t special = 0;
+    if (!reader.read_u8(health_armour) || !reader.read_u8(weapon) ||
+        !reader.read_u8(special))
+        return false;
+    (void)special;
+    player.armour = percent_from_nibble(health_armour & 0x0F);
+    player.health = percent_from_nibble(health_armour >> 4);
+    player.weapon = static_cast<uint16_t>(weapon & 0x3F);
+
+    if (!reader.read_vector(player.velocity[0], player.velocity[1], player.velocity[2]))
+        return false;
+
+    bool has_surf = false;
+    if (!reader.read_bit(has_surf))
+        return false;
+    if (has_surf) {
+        uint16_t surf_id = 0;
+        float offset[3] = {};
+        if (!reader.read_u16(surf_id) || !reader.read_float(offset[0]) ||
+            !reader.read_float(offset[1]) || !reader.read_float(offset[2]))
+            return false;
+    }
+
+    bool has_animation = false;
+    if (!reader.read_bit(has_animation))
+        return false;
+    if (has_animation) {
+        uint32_t animation = 0;
+        if (!reader.read_u32(animation))
+            return false;
+        player.animation = static_cast<uint16_t>(animation & 0xFFFF);
+    }
+
+    player.last_seen_ms = steady_ms();
+    return true;
+}
+
 std::string sanitize(const std::vector<uint8_t>& text) {
     std::string result;
     result.reserve(text.size());
@@ -63,6 +156,10 @@ bool Session::start(const std::string& host, uint16_t port, const std::string& n
         events_.clear();
         chat_queue_.clear();
         player_ = PlayerState();
+        spawn_info_ = SpawnInfo();
+        spawn_pending_ = false;
+        spawn_applied_ = false;
+        remote_players_.clear();
     }
 
     running_ = true;
@@ -121,6 +218,29 @@ void Session::set_player_state(const PlayerState& state) {
     player_ = state;
 }
 
+bool Session::pending_spawn_info(SpawnInfo& spawn) const {
+    std::lock_guard<std::mutex> lock(mutex_);
+    if (!spawn_pending_)
+        return false;
+    spawn = spawn_info_;
+    return true;
+}
+
+void Session::mark_spawn_applied() {
+    std::lock_guard<std::mutex> lock(mutex_);
+    spawn_pending_ = false;
+    spawn_applied_ = true;
+}
+
+std::vector<RemotePlayer> Session::remote_players() const {
+    std::lock_guard<std::mutex> lock(mutex_);
+    std::vector<RemotePlayer> players;
+    players.reserve(remote_players_.size());
+    for (const auto& entry : remote_players_)
+        players.push_back(entry.second);
+    return players;
+}
+
 void Session::set_status(const std::string& status) {
     std::lock_guard<std::mutex> lock(mutex_);
     status_ = status;
@@ -141,6 +261,12 @@ void Session::run(std::string host, uint16_t port, std::string name) {
         if (socket >= 0) {
             close(socket);
             socket = -1;
+        }
+        {
+            std::lock_guard<std::mutex> lock(mutex_);
+            spawn_pending_ = false;
+            spawn_applied_ = false;
+            remote_players_.clear();
         }
         set_status("error:" + error);
         push_event("system:" + error);
@@ -194,6 +320,7 @@ void Session::run(std::string host, uint16_t port, std::string name) {
     Clock::time_point accept_time;
     Clock::time_point join_time;
     Clock::time_point last_sync;
+    uint64_t last_remote_purge = 0;
 
     auto send_raw = [&](const std::vector<uint8_t>& packet) {
         const std::vector<uint8_t> encoded = encrypt_datagram(packet, port);
@@ -290,6 +417,42 @@ void Session::run(std::string host, uint16_t port, std::string name) {
                 }
             }
         } else if (rpc_id == 128) {
+            uint8_t outcome = 0;
+            uint8_t team = 0;
+            uint32_t skin = 0;
+            uint8_t unknown = 0;
+            float position[3] = {};
+            float rotation = 0.0f;
+            uint32_t weapons[3] = {};
+            uint32_t ammo[3] = {};
+            const bool parsed =
+                reader.read_u8(outcome) && reader.read_u8(team) && reader.read_u32(skin) &&
+                reader.read_u8(unknown) && reader.read_float(position[0]) &&
+                reader.read_float(position[1]) && reader.read_float(position[2]) &&
+                reader.read_float(rotation) && reader.read_u32(weapons[0]) &&
+                reader.read_u32(weapons[1]) && reader.read_u32(weapons[2]) &&
+                reader.read_u32(ammo[0]) && reader.read_u32(ammo[1]) &&
+                reader.read_u32(ammo[2]);
+            (void)team;
+            (void)unknown;
+
+            if (parsed && outcome != 0) {
+                SpawnInfo spawn;
+                spawn.skin = static_cast<int>(skin);
+                for (int index = 0; index < 3; ++index) {
+                    spawn.position[index] = position[index];
+                    spawn.weapons[index] = static_cast<int>(weapons[index]);
+                    spawn.ammo[index] = static_cast<int>(ammo[index]);
+                }
+                spawn.rotation = rotation;
+                {
+                    std::lock_guard<std::mutex> lock(mutex_);
+                    spawn_info_ = spawn;
+                    spawn_pending_ = true;
+                    spawn_applied_ = false;
+                }
+            }
+
             if (class_sent && !spawn_requested) {
                 if (!send_rpc(129, {}, 0))
                     return false;
@@ -320,6 +483,12 @@ void Session::run(std::string host, uint16_t port, std::string name) {
                 reader.read_bytes(length, text)) {
                 push_event("system:" + sanitize(text));
             }
+        } else if (rpc_id == 138) {
+            uint16_t leaving = 0xFFFF;
+            if (reader.read_u16(leaving)) {
+                std::lock_guard<std::mutex> lock(mutex_);
+                remote_players_.erase(leaving);
+            }
         }
         return true;
     };
@@ -342,6 +511,18 @@ void Session::run(std::string host, uint16_t port, std::string name) {
         }
 
         const Clock::time_point now = Clock::now();
+        const uint64_t current_ms = steady_ms();
+
+        if (current_ms - last_remote_purge >= 1000) {
+            std::lock_guard<std::mutex> lock(mutex_);
+            for (auto entry = remote_players_.begin(); entry != remote_players_.end();) {
+                if (current_ms - entry->second.last_seen_ms > 10000)
+                    entry = remote_players_.erase(entry);
+                else
+                    ++entry;
+            }
+            last_remote_purge = current_ms;
+        }
 
         if (ready > 0) {
             uint8_t buffer[8192];
@@ -487,6 +668,12 @@ void Session::run(std::string host, uint16_t port, std::string name) {
                                     finish("cannot send RPC");
                                     return;
                                 }
+                            } else if (packet_id == 207) {
+                                RemotePlayer remote;
+                                if (parse_remote_player(packet.payload, player_id, remote)) {
+                                    std::lock_guard<std::mutex> lock(mutex_);
+                                    remote_players_[remote.id] = remote;
+                                }
                             } else if (packet_id == 32 || packet_id == 33) {
                                 finish("server closed the connection");
                                 return;
@@ -542,7 +729,8 @@ void Session::run(std::string host, uint16_t port, std::string name) {
             }
         }
 
-        if (spawned && now - last_sync >= std::chrono::milliseconds(100)) {
+        if (spawned && spawn_applied_.load() &&
+            now - last_sync >= std::chrono::milliseconds(100)) {
             PlayerState state;
             {
                 std::lock_guard<std::mutex> lock(mutex_);

@@ -70,6 +70,9 @@ public:
     bool read_u8(uint8_t& value);
     bool read_u16(uint16_t& value);
     bool read_u32(uint32_t& value);
+    bool read_float(float& value);
+    bool read_norm_quat(float& w, float& x, float& y, float& z);
+    bool read_vector(float& x, float& y, float& z);
     bool read_bytes(std::size_t size, std::vector<uint8_t>& value);
     bool read_body_bits(uint32_t count, std::vector<uint8_t>& value);
     bool read_compressed_u16(uint16_t& value);

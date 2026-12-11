@@ -42,6 +42,41 @@ int run_unit_tests() {
         expect(decoded == value, "compressed u32 roundtrip");
     }
 
+    {
+        samp::BitWriter writer;
+        writer.write_bit(false);
+        writer.write_bit(false);
+        writer.write_bit(false);
+        writer.write_bit(false);
+        writer.write_u16(65535);
+        writer.write_u16(0);
+        writer.write_u16(0);
+        samp::BitReader reader(writer.data());
+        float w = 0.0f;
+        float x = 0.0f;
+        float y = 0.0f;
+        float z = 0.0f;
+        expect(reader.read_norm_quat(w, x, y, z), "norm quat read");
+        expect(x > 0.999f && y < 0.001f && z < 0.001f && w < 0.001f,
+               "norm quat values");
+    }
+
+    {
+        samp::BitWriter writer;
+        writer.write_float(10.0f);
+        writer.write_u16(65535);
+        writer.write_u16(32767);
+        writer.write_u16(32768);
+        samp::BitReader reader(writer.data());
+        float x = 0.0f;
+        float y = 0.0f;
+        float z = 0.0f;
+        expect(reader.read_vector(x, y, z), "compressed vector read");
+        expect(x > 9.9f && x < 10.1f, "compressed vector x");
+        expect(y > -0.1f && y < 0.1f, "compressed vector y");
+        expect(z > -0.1f && z < 0.1f, "compressed vector z");
+    }
+
     const std::vector<uint8_t> plain{24, 0, 0};
     const std::vector<uint8_t> encoded = samp::encrypt_datagram(plain, 7777);
     expect(samp::decrypt_datagram(encoded.data(), encoded.size(), 7777) == plain,
@@ -98,6 +133,16 @@ int run_session_test(const std::string& host, uint16_t port, const std::string& 
         session.stop();
         return 1;
     }
+
+    samp::SpawnInfo spawn;
+    if (session.pending_spawn_info(spawn)) {
+        std::cout << "SESSION_SPAWN " << spawn.skin << ' ' << spawn.position[0] << ' '
+                  << spawn.position[1] << ' ' << spawn.position[2] << ' '
+                  << spawn.rotation << '\n';
+    } else {
+        std::cout << "SESSION_SPAWN none\n";
+    }
+    session.mark_spawn_applied();
 
     samp::PlayerState state;
     state.position[0] = 0.0f;

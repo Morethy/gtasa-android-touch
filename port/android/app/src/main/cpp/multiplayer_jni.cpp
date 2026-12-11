@@ -1,9 +1,11 @@
 #include <jni.h>
 
+#include "samp_game_bridge.h"
 #include "samp_session.h"
 
 #include <cstdint>
 #include <string>
+#include <vector>
 
 namespace {
 
@@ -25,12 +27,41 @@ std::string from_java(JNIEnv* env, jstring value) {
 extern "C" int PortLocalPlayerSnapshot(float* out);
 
 extern "C" void PortMultiplayerFrame() {
-    if (!session.active())
+    if (!session.active()) {
+        PortSampClearRemotePeds();
         return;
+    }
+
+    samp::SpawnInfo spawn;
+    if (session.pending_spawn_info(spawn)) {
+        const float heading = spawn.rotation * 0.017453292519943295f;
+        if (PortSampApplySpawn(spawn.position[0], spawn.position[1], spawn.position[2],
+                               heading, spawn.skin, spawn.weapons, spawn.ammo))
+            session.mark_spawn_applied();
+    }
 
     float snapshot[12];
-    if (!PortLocalPlayerSnapshot(snapshot))
+    if (!PortLocalPlayerSnapshot(snapshot)) {
+        PortSampClearRemotePeds();
         return;
+    }
+
+    const std::vector<samp::RemotePlayer> remote = session.remote_players();
+    std::vector<SampRemotePed> peds;
+    peds.reserve(remote.size());
+    for (const samp::RemotePlayer& player : remote) {
+        SampRemotePed ped = {};
+        ped.id = player.id;
+        for (int index = 0; index < 3; ++index)
+            ped.position[index] = player.position[index];
+        for (int index = 0; index < 4; ++index)
+            ped.rotation[index] = player.rotation[index];
+        ped.health = player.health;
+        ped.armour = player.armour;
+        peds.push_back(ped);
+    }
+    PortSampUpdateRemotePeds(peds.empty() ? nullptr : peds.data(),
+                             static_cast<int>(peds.size()));
 
     samp::PlayerState state;
     for (int index = 0; index < 3; ++index) {
