@@ -188,6 +188,15 @@ def compressed_u16(reader):
     return value[0] | (value[1] << 8)
 
 
+def compressed_u32(reader):
+    for current in (3, 2, 1):
+        if not reader.bit():
+            return int.from_bytes(reader.bytes(current + 1), "little")
+    if reader.bit():
+        return reader.bitsv(4)
+    return reader.u8()
+
+
 def build_reliable(payload, message_number, ordered=False, channel=0, ordering=0):
     writer = BitWriter()
     writer.bit(0)
@@ -388,7 +397,7 @@ def main():
                 reader = BitReader(payload)
                 reader.u8()
                 rpc_id = reader.u8()
-                body_bits = compressed_u16(reader)
+                body_bits = compressed_u32(reader)
                 if reader.pos % 8:
                     reader.pos += 8 - (reader.pos % 8)
                 body = reader.bytes((body_bits + 7) // 8)
