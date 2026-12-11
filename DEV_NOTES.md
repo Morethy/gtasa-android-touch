@@ -18,8 +18,11 @@ Last updated: 2026-12-11
 
 - Repo: `/root/gtasa-touch-controls` (GitHub `Morethy/gtasa-android-touch`).
 - Branch: `samp-server-ci`.
-- Working tree: `1.1.5`, `versionCode 28`, `PORT_VERSION "1.1.5-touch"` (diagnostic logging build, not yet delivered).
-- Last delivered APK: `/sdcard/GTA-SA-Port-1.1.4-touch.apk`.
+- Working tree: `1.1.5`, `versionCode 28`, `PORT_VERSION "1.1.5-touch"` (diagnostic logging build).
+- Delivered APK: `/sdcard/GTA-SA-Port-1.1.5-touch.apk`.
+  - SHA-256: `bb084aa67e917956fed48620d10aab62eb2ac661b6e73096b0dffbdaa4c607d7`
+  - CI run `48754400153`; signed APK verification passed in CI.
+- Last 1.1.4 APK: `/sdcard/GTA-SA-Port-1.1.4-touch.apk`.
   - SHA-256: `94acc9a0f49a10f36d2e25d5daaa57100f528628a1a9155eb7409d6f82671cc5`
 - CI: `.github/workflows/android.yml`; run `gh workflow run android.yml --ref samp-server-ci`.
   - `gh run download` needs `TMPDIR=/tmp/opencode/gh-tmp`.
@@ -122,8 +125,9 @@ Last updated: 2026-12-11
 - Spawn validation: invalid/zero class spawn keeps the fallback but marks spawn handled so sync starts; valid spawn teleports and loads the scene.
 - 1.1.4 built in CI; first run failed on missing `World.h`, fixed; second run succeeded; APK delivered and signature-verified.
 - Local unit tests and fake-server harness pass.
-- Diagnostic logging implemented (uncommitted at the time of writing): shared logger, crash-handler symbolization/registers/unwind, startup and state checkpoints, packet-level network logs, JNI/Java lifecycle logs; version bumped to `1.1.5` / `versionCode 28`.
-- `port/network/CMakeLists.txt`, the Android CMake and the CI test build now carry the `port/` include path for `debug_log.h`.
+- Diagnostic logging implemented and delivered as 1.1.5: shared logger, crash-handler symbolization/registers/unwind, startup and state checkpoints, packet-level network logs, JNI/Java lifecycle logs; version bumped to `1.1.5` / `versionCode 28`.
+- First CI run of 1.1.5 failed: `osw_linux.cpp` is built as `gnu++98`, so the new `std::chrono`/lambda timing did not compile; replaced with `clock_gettime(CLOCK_MONOTONIC)` helpers. Second run (`48754400153`) succeeded.
+- `port/network/CMakeLists.txt`, the Android CMake and the CI test build carry the `port/` include path for `debug_log.h`.
 
 ## 5. Current Status & Next Steps
 
@@ -132,7 +136,7 @@ Last updated: 2026-12-11
 - Direct-join client builds and installs, but 1.1.4 crashes in `GS_INIT_PLAYING_GAME` before joining.
 - Launcher join test times out too early; real server's join init flood is longer than 5 seconds.
 - Game-session “server closed” still unresolved; likely separate from the launcher timeout.
-- 1.1.5 logging build is implemented and unit-tested locally; it needs a CI build, install and device log capture before the crash can be fixed.
+- 1.1.5 logging build is built, signed, downloaded and copied to `/sdcard/GTA-SA-Port-1.1.5-touch.apk`; awaiting a device run and the returned `port.log`.
 
 ### Log capture steps (1.1.5)
 
@@ -145,8 +149,8 @@ Last updated: 2026-12-11
 
 ### Immediate next actions
 
-1. Build 1.1.5 through CI, download the signed APK, verify its signature/checksum and deliver it.
-2. Collect `port.log` + logcat from the reproduction on `195.18.10.190:5568`.
+1. Install 1.1.5 and reproduce the crash/`server closed` on `195.18.10.190:5568`.
+2. Collect `port.log` + logcat as described above.
 3. Fix the startup crash using the crashing PC/module offset and the last checkpoint line.
 4. Fix the join timeout.
    - Raise `samp_client` join wait from 5 s to at least 20–30 s (or until RPC 139), matching the session.
