@@ -101,6 +101,7 @@ jobs:
         run: |
           g++ -std=c++17 -O2 -Wall -Wextra -Werror -Iport/network \
             port/network/samp_protocol.cpp \
+            port/network/samp_auth.cpp \
             port/network/samp_tables.cpp \
             port/network/samp_client.cpp \
             port/network/samp_client_test.cpp \

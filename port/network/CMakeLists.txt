@@ -4,6 +4,7 @@ project(samp_net CXX)
 
 add_library(samp_net STATIC
     samp_protocol.cpp
+    samp_auth.cpp
     samp_tables.cpp
     samp_client.cpp)
 

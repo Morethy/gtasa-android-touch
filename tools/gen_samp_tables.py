@@ -28,6 +28,8 @@ def main():
     output = """// AuthTable and key data from open.mp's SAMPRakNet.cpp (MPL-2.0).
 #include "samp_tables.h"
 
+#include "samp_auth.h"
+
 #include <string>
 #include <unordered_map>
 
@@ -61,7 +63,9 @@ const char* const kSampAuthData =
 std::string auth_response(const std::string& challenge) {
     static const std::unordered_map<std::string, std::string> table = make_auth_table();
     const auto it = table.find(challenge);
-    return it == table.end() ? std::string() : it->second;
+    if (it != table.end())
+        return it->second;
+    return compute_auth_response(challenge);
 }
 
 }  // namespace samp

@@ -1,3 +1,4 @@
+import hashlib
 import os
 import re
 import socket
@@ -55,6 +56,27 @@ def load_encryption_table():
 
 AUTH = load_auth()
 SAMP_ENCRYPTION = load_encryption_table()
+
+AUTH_TRANSFORM = bytes.fromhex(
+    "89504e470d0a1a0a0000000d4948445200000100000000800806000000e4b5b70a"
+    "000000097048597300000b1300000b1301009a9c180000000467414d410000b1"
+    "8e7cfb5193000000206348524d00007a25000080830000f9ff000080e9000075"
+    "300000"
+)
+AUTH_SALT = bytes.fromhex("ff2534394d00909090905657508b4424148d0c80")
+AUTH_XOR = (0x2F, 0x45, 0x6F, 0xDB)
+
+
+def compute_auth_response(challenge):
+    digest = hashlib.sha1(challenge.encode()).digest()
+    output = []
+    for index in range(20):
+        value = digest[(index & ~3) + 3 - (index & 3)]
+        for entry in AUTH_TRANSFORM:
+            value ^= entry ^ AUTH_XOR[index // 5]
+        value ^= AUTH_SALT[index]
+        output.append("%02X" % value)
+    return "".join(output)
 
 
 def encrypt_datagram(data, port):
@@ -358,9 +380,10 @@ def main():
                 challenge = payload[2 : 2 + length].split(b"\0")[0].decode()
                 response = AUTH.get(challenge)
                 if response is None:
-                    print("unknown_auth_challenge", challenge)
-                    return 2
-                print("auth_challenge", challenge)
+                    response = compute_auth_response(challenge)
+                    print("computed_auth_challenge", challenge)
+                else:
+                    print("auth_challenge", challenge)
                 send_reliable(bytes([12, len(response)]) + response.encode())
                 auth_sent = True
             elif payload and payload[0] == 34 and not accepted:

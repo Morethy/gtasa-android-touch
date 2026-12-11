@@ -61,6 +61,9 @@ int run_unit_tests() {
     expect(samp::auth_response("188F705B5F8B5CB3") ==
                "375D20FBD0A05DECCAB08367E15E5FA5A77A3729",
            "auth table");
+    expect(samp::auth_response("11E3AC26896D79") ==
+               "2EEEAF8257D9782DE751427F061C04BA9B7BEF40",
+           "computed auth challenge");
 
     if (failures == 0)
         std::cout << "UNIT_OK\n";
