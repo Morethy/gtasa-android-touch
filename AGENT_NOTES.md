@@ -225,3 +225,4 @@ account/stats load, class response outcome 1 and RPC 129 allow=2, then spawn.
   RPC 129 to the port was empty, so the port never sent RPC 52 and the server
   never allowed the spawn. 1.1.20 sends RPC 52 after the class response and
   keeps the RPC 129 allow=2 path for the second RPC 52.
+1.1.20 built by workflow run 48983759783; APK `/sdcard/GTA-SA-Port-1.1.20-touch.apk`, sha256 `039e1da216bd3ea5ea964d986b43daee45ea378fcefc20d8def843906216294b`.
