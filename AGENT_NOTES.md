@@ -107,3 +107,20 @@ calls `dismiss()` (response 1, the official answer) before replacing it. This
 also means an unanswered dialog no longer leaves the server waiting.
 
 App version 1.1.17 (versionCode 40); join remains `0.3.7-R2`.
+
+## Login response is 1, not 0 (2026-12-12, 1.1.18)
+
+Decoded the official pcap's second RPC 62 properly (bit-level, no byte
+alignment): its body is `id=2 response=1 listitem=0 text=<11-char password>`.
+The first official RPC 62 is `id=65535 response=1`. So the server's successful
+login action is response 1; the 1.1.16 swap made the positive button send 0
+and the server kicked right after the login response (129953/130012 sessions).
+
+The earlier 1.1.15-era session 105628 shows response 1 with the password was
+accepted: the server sent RPC 68 spawn info and "First login into the server.".
+Restored `SampDialogView` to button2 -> 0, positive/button1 -> 1, keeping the
+always-copy-text fix. The empty 65535 dialog is now auto-answered with response
+1 in `samp_session.cpp` instead of being shown to the player (matches the
+official capture and the probe).
+
+App version 1.1.18 (versionCode 41); join remains `0.3.7-R2`.

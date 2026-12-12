@@ -763,17 +763,33 @@ void Session::run(std::string host, uint16_t port, std::string name) {
                 dialog.button1 = sanitize_dialog(button1);
                 dialog.button2 = sanitize_dialog(button2);
                 dialog.body = sanitize_dialog(body);
+                const bool empty_check = dialog.id == 65535 && dialog.title.size() <= 1 &&
+                                         dialog.body.size() <= 1;
                 {
                     std::lock_guard<std::mutex> lock(mutex_);
-                    dialog_ = dialog;
-                    dialog_active_ = true;
-                    ++dialog_generation_;
+                    if (empty_check) {
+                        DialogResponse reply;
+                        reply.id = dialog.id;
+                        reply.response = 1;
+                        reply.list_item = 0;
+                        if (dialog_responses_.size() >= 8)
+                            dialog_responses_.pop_front();
+                        dialog_responses_.push_back(reply);
+                        dialog_ = Dialog();
+                        dialog_active_ = false;
+                    } else {
+                        dialog_ = dialog;
+                        dialog_active_ = true;
+                        ++dialog_generation_;
+                    }
                 }
-                dialog_open = true;
+                dialog_open = !empty_check;
                 PortLogInfo("samp",
                             "RPC 61 dialog id=%d style=%u title=%zu body=%zu buttons=%zu/%zu",
                             dialog.id, (unsigned)dialog.style, dialog.title.size(),
                             dialog.body.size(), dialog.button1.size(), dialog.button2.size());
+                if (empty_check)
+                    PortLogInfo("samp", "RPC 61 empty client-check dialog auto-answered");
             }
         } else if (rpc_id == 68) {
             uint8_t team = 0;

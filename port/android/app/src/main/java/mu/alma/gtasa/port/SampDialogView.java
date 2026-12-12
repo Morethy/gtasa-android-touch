@@ -88,9 +88,9 @@ public class SampDialogView extends FrameLayout {
         buttons.setGravity(Gravity.END);
         buttons.setPadding(0, (int) (10 * density), 0, 0);
         if (button2 != null && !button2.isEmpty())
-            buttons.addView(makeButton(button2, 1));
+            buttons.addView(makeButton(button2, 0));
         String positive = button1 == null || button1.isEmpty() ? "OK" : button1;
-        buttons.addView(makeButton(positive, 0));
+        buttons.addView(makeButton(positive, 1));
         panel.addView(buttons);
 
         FrameLayout.LayoutParams panelParams = new FrameLayout.LayoutParams(
