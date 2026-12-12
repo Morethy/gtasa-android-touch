@@ -156,3 +156,21 @@ and compare its join/auth/RPC 62 and any post-login packet, or verify the
 current password. If those packets are identical, the port's login protocol is
 correct and the failure is account/server-side (stale password, temporary
 login/IP block, or rate limit).
+
+## 15:57 official capture also fails login (2026-12-12)
+
+`PCAPdroid_12_Dec_15_57_28.pcap` (official client, known-good attempt):
+join RPC 25 is identical (protocol 4057, name `axios`, token `0x7cf4c396`,
+key `A*37+934`, version `0.3.7-R2`), RPC 103 response identical, RPC 128
+retries identical, RPC 62 `id=2 response=1 text=rezaasg1387` at 468.300,
+RPC 129 `allow=0` at 468.813. Server warning at 464.961. After the client
+chats (`hi` at 486.412, `reconnect` at 492.323) the server replies "First
+login into the server." at 486.492/492.383; the next login dialog would still
+show `Last Login: 2026-12-10`.
+
+This capture is not a successful reference: the official client with this
+password is rejected too. The port's join/auth/check/class/login packets are
+byte-identical to the official's, so the remaining blocker is account-side
+(stale/wrong password, temporary login/IP block, or rate limit), not the
+protocol. Do not rebuild the login path again without a successful capture
+and a password that the official client actually accepts.
