@@ -80,10 +80,13 @@
 #include "Core/Game.h"
 #include "Core/Timer.h"
 #include "Control/cheat.h"
+#include "Control/carctrl.h"
 #include "Control/conversations.h"
 #include "Control/entryexits.h"
 #include "Control/gamelogic.h"
 #include "Core/Clock.h"
+#include "Maths/Quaternion.h"
+#include "ModelInfo/ModelInfo.h"
 #include "Renderer/weather.h"
 #include "Control/replay.h"
 #include "Audio/AudioEngine.h"
@@ -2230,6 +2233,78 @@ void RemoveRemotePed(RemotePedSlot &slot)
     slot.skin = 0xFFFF;
 }
 
+const int kMaxRemoteVehicles = 64;
+const float kRemoteVehicleMaxDistance = 300.0f;
+const float kRemoteVehiclePriorityDistance = 80.0f;
+
+struct RemoteVehicleSlot
+{
+    uint16_t id;
+    int model;
+    CVehicle *vehicle;
+    float position[3];
+    float rotation[4];
+    float health;
+};
+
+RemoteVehicleSlot remoteVehicleSlots[kMaxRemoteVehicles];
+
+struct RemoteVehicleCandidate
+{
+    const SampRemoteVehicle *remote;
+    float distance2;
+};
+
+bool RemoteVehicleCandidateNearer(const RemoteVehicleCandidate &left,
+                                  const RemoteVehicleCandidate &right)
+{
+    return left.distance2 < right.distance2;
+}
+
+bool EnsureVehicleModelLoaded(int model)
+{
+    if (model < 400 || model > 611)
+        return false;
+    CBaseModelInfo *modelInfo = CModelInfo::GetModelInfo(model);
+    if (!modelInfo || modelInfo->GetModelType() != MI_TYPE_VEHICLE)
+        return false;
+    if (CStreaming::HasModelLoaded(model))
+        return true;
+    CStreaming::RequestModel(model, STRFLAG_FORCE_LOAD | STRFLAG_PRIORITY_LOAD);
+    return false;
+}
+
+void RemoveRemoteVehicle(RemoteVehicleSlot &slot)
+{
+    if (slot.vehicle && CPools::GetVehiclePool().IsValidPtr(slot.vehicle)) {
+        CWorld::Remove(slot.vehicle);
+        delete slot.vehicle;
+    }
+    slot.vehicle = NULL;
+    slot.id = 0xFFFF;
+    slot.model = -1;
+}
+
+void ApplyRemoteVehicleTransform(CVehicle *vehicle, const SampRemoteVehicle &incoming)
+{
+    if (!vehicle)
+        return;
+    float z = incoming.position[2];
+    if (incoming.model >= 400 &&
+        !CModelInfo::IsBikeModel(incoming.model) && !CModelInfo::IsBmxModel(incoming.model))
+        z += 0.25f;
+    CMatrix matrix;
+    matrix.SetTranslate(incoming.position[0], incoming.position[1], z);
+    CQuaternion quat(incoming.rotation[0], incoming.rotation[1], incoming.rotation[2],
+                     incoming.rotation[3]);
+    quat.Normalise();
+    matrix.SetRotate(quat);
+    vehicle->SetMatrix(matrix);
+    vehicle->UpdateRwMatrix();
+    vehicle->UpdateRwFrame();
+    vehicle->SetMoveSpeed(incoming.velocity[0], incoming.velocity[1], incoming.velocity[2]);
+}
+
 const int kMaxRemoteObjects = 280;
 const float kRemoteObjectMaxDistance = 350.0f;
 const float kRemoteObjectPriorityDistance = 60.0f;
@@ -2449,6 +2524,19 @@ extern "C" void PortSampClearRemotePeds(void)
         PortLogInfo("game", "remote peds: cleared %d", removed);
 }
 
+extern "C" void PortSampClearRemoteVehicles(void)
+{
+    int removed = 0;
+    for (int index = 0; index < kMaxRemoteVehicles; ++index) {
+        if (remoteVehicleSlots[index].vehicle) {
+            RemoveRemoteVehicle(remoteVehicleSlots[index]);
+            removed++;
+        }
+    }
+    if (removed)
+        PortLogInfo("game", "remote vehicles: cleared %d", removed);
+}
+
 extern "C" void PortSampClearRemoteObjects(void)
 {
     int removed = 0;
@@ -2654,6 +2742,183 @@ extern "C" void PortSampUpdateRemoteObjects(const SampRemoteObject *objects, int
     }
     if (pool_full && !created)
         PortLogWarn("game", "remote objects: object pool has no free slot");
+}
+
+extern "C" void PortSampUpdateRemoteVehicles(const SampRemoteVehicle *vehicles, int count,
+                                             const float *focus_position)
+{
+    static int last_active = -1;
+    static uint32_t last_priority_load = 0;
+    static std::vector<RemoteVehicleCandidate> candidates;
+
+    if (gGameState != GS_PLAYING_GAME) {
+        PortSampClearRemoteVehicles();
+        last_active = 0;
+        return;
+    }
+
+    for (int index = 0; index < kMaxRemoteVehicles; ++index) {
+        if (remoteVehicleSlots[index].vehicle &&
+            !CPools::GetVehiclePool().IsValidPtr(remoteVehicleSlots[index].vehicle)) {
+            PortLogWarn("game", "remote vehicles: slot %d id=%u vehicle %p went invalid", index,
+                        (unsigned)remoteVehicleSlots[index].id,
+                        (void *)remoteVehicleSlots[index].vehicle);
+            remoteVehicleSlots[index].vehicle = NULL;
+            remoteVehicleSlots[index].id = 0xFFFF;
+            remoteVehicleSlots[index].model = -1;
+        }
+    }
+
+    CVector focus(0.0f, 0.0f, 0.0f);
+    if (focus_position) {
+        focus = CVector(focus_position[0], focus_position[1], focus_position[2]);
+    } else {
+        CPlayerPed *ped = FindPlayerPed(0);
+        if (ped)
+            focus = ped->GetPosition();
+    }
+
+    candidates.clear();
+    if (vehicles && count > 0) {
+        const int limit = count > 4096 ? 4096 : count;
+        candidates.reserve((size_t)limit);
+        for (int index = 0; index < limit; ++index) {
+            const SampRemoteVehicle &incoming = vehicles[index];
+            if (incoming.id == 0xFFFF || incoming.model < 400 || incoming.model > 611)
+                continue;
+            if (!isfinite(incoming.position[0]) || !isfinite(incoming.position[1]) ||
+                !isfinite(incoming.position[2]))
+                continue;
+            const float dx = incoming.position[0] - focus.x;
+            const float dy = incoming.position[1] - focus.y;
+            const float dz = incoming.position[2] - focus.z;
+            const float distance2 = dx * dx + dy * dy + dz * dz;
+            if (distance2 > kRemoteVehicleMaxDistance * kRemoteVehicleMaxDistance)
+                continue;
+            RemoteVehicleCandidate candidate;
+            candidate.remote = &incoming;
+            candidate.distance2 = distance2;
+            candidates.push_back(candidate);
+        }
+    }
+    std::sort(candidates.begin(), candidates.end(), RemoteVehicleCandidateNearer);
+    if ((int)candidates.size() > kMaxRemoteVehicles)
+        candidates.resize((size_t)kMaxRemoteVehicles);
+
+    std::vector<bool> claimed(candidates.size(), false);
+    int priority_requests = 0;
+    int created = 0;
+    int pool_full = 0;
+
+    for (int slot_index = 0; slot_index < kMaxRemoteVehicles; ++slot_index) {
+        RemoteVehicleSlot &slot = remoteVehicleSlots[slot_index];
+        if (!slot.vehicle)
+            continue;
+
+        size_t match = candidates.size();
+        for (size_t index = 0; index < candidates.size(); ++index) {
+            if (candidates[index].remote->id == slot.id) {
+                match = index;
+                break;
+            }
+        }
+        if (match == candidates.size() || candidates[match].remote->model != slot.model) {
+            RemoveRemoteVehicle(slot);
+            continue;
+        }
+
+        const SampRemoteVehicle &incoming = *candidates[match].remote;
+        ApplyRemoteVehicleTransform(slot.vehicle, incoming);
+        if (incoming.colour1 != 0xFF)
+            slot.vehicle->m_colour1 = incoming.colour1;
+        if (incoming.colour2 != 0xFF)
+            slot.vehicle->m_colour2 = incoming.colour2;
+        slot.vehicle->m_nHealth = incoming.health;
+        for (int index = 0; index < 3; ++index)
+            slot.position[index] = incoming.position[index];
+        for (int index = 0; index < 4; ++index)
+            slot.rotation[index] = incoming.rotation[index];
+        slot.health = incoming.health;
+        claimed[match] = true;
+    }
+
+    for (size_t index = 0; index < candidates.size(); ++index) {
+        if (claimed[index])
+            continue;
+        const SampRemoteVehicle &incoming = *candidates[index].remote;
+        if (!EnsureVehicleModelLoaded(incoming.model)) {
+            priority_requests++;
+            continue;
+        }
+
+        int slot_index = -1;
+        for (int candidate_slot = 0; candidate_slot < kMaxRemoteVehicles; ++candidate_slot) {
+            if (!remoteVehicleSlots[candidate_slot].vehicle) {
+                slot_index = candidate_slot;
+                break;
+            }
+        }
+        if (slot_index < 0) {
+            pool_full = 1;
+            break;
+        }
+
+        CVehicle *vehicle = CCarCtrl::CreateCarForScript(
+            incoming.model,
+            CVector(incoming.position[0], incoming.position[1], incoming.position[2]), false);
+        if (!vehicle) {
+            PortLogWarn("game", "remote vehicles: CreateCarForScript failed id=%u model=%d",
+                        (unsigned)incoming.id, (int)incoming.model);
+            continue;
+        }
+        vehicle->SetStatus(STATUS_ABANDONED);
+        vehicle->m_nVehicleFlags.bIsLocked = true;
+        vehicle->m_nVehicleFlags.bEngineOn = false;
+        ApplyRemoteVehicleTransform(vehicle, incoming);
+        vehicle->m_nHealth = incoming.health;
+        if (incoming.colour1 != 0xFF)
+            vehicle->m_colour1 = incoming.colour1;
+        if (incoming.colour2 != 0xFF)
+            vehicle->m_colour2 = incoming.colour2;
+
+        RemoteVehicleSlot &slot = remoteVehicleSlots[slot_index];
+        slot.vehicle = vehicle;
+        slot.id = incoming.id;
+        slot.model = incoming.model;
+        for (int axis = 0; axis < 3; ++axis)
+            slot.position[axis] = incoming.position[axis];
+        for (int axis = 0; axis < 4; ++axis)
+            slot.rotation[axis] = incoming.rotation[axis];
+        slot.health = incoming.health;
+        created++;
+
+        PortLogInfo("game",
+                    "remote vehicles: created id=%u slot=%d model=%d at %.2f %.2f %.2f "
+                    "health=%.1f",
+                    (unsigned)incoming.id, slot_index, incoming.model, incoming.position[0],
+                    incoming.position[1], incoming.position[2], incoming.health);
+    }
+
+    if (priority_requests > 0) {
+        const uint32_t now = CTimer::GetTimeInMilliseconds();
+        if (now - last_priority_load >= 250) {
+            last_priority_load = now;
+            PortLogInfo("game", "remote vehicles: loading %d priority models", priority_requests);
+            CStreaming::LoadAllRequestedModels(true);
+        }
+    }
+
+    int active = 0;
+    for (int index = 0; index < kMaxRemoteVehicles; ++index)
+        if (remoteVehicleSlots[index].vehicle)
+            active++;
+    if (active != last_active) {
+        last_active = active;
+        PortLogInfo("game", "remote vehicles: active=%d incoming=%d created=%d pool_full=%d",
+                    active, count, created, pool_full);
+    }
+    if (pool_full && !created)
+        PortLogWarn("game", "remote vehicles: vehicle pool has no free slot");
 }
 
 extern "C" void PortSampUpdateRemotePeds(const SampRemotePed *peds, int count)

@@ -86,6 +86,14 @@ float percent_from_nibble(uint8_t value) {
     return static_cast<float>(value) * 7.0f;
 }
 
+void heading_degrees_to_quat(float heading, float* rotation) {
+    const float half = heading * 0.017453292519943295f * 0.5f;
+    rotation[0] = 0.0f;
+    rotation[1] = 0.0f;
+    rotation[2] = std::sin(half);
+    rotation[3] = std::cos(half);
+}
+
 bool parse_remote_player(const std::vector<uint8_t>& payload, uint16_t local_id,
                          RemotePlayer& player) {
     BitReader reader(payload);
@@ -233,6 +241,7 @@ bool Session::start(const std::string& host, uint16_t port, const std::string& n
         death_reason_ = 255;
         death_killer_ = 0xFFFF;
         remote_players_.clear();
+        remote_vehicles_.clear();
         remote_objects_.clear();
     }
 
@@ -389,6 +398,15 @@ std::vector<RemotePlayer> Session::remote_players() const {
     return players;
 }
 
+std::vector<RemoteVehicle> Session::remote_vehicles() const {
+    std::lock_guard<std::mutex> lock(mutex_);
+    std::vector<RemoteVehicle> vehicles;
+    vehicles.reserve(remote_vehicles_.size());
+    for (const auto& entry : remote_vehicles_)
+        vehicles.push_back(entry.second);
+    return vehicles;
+}
+
 std::vector<RemoteObject> Session::remote_objects() const {
     std::lock_guard<std::mutex> lock(mutex_);
     std::vector<RemoteObject> objects;
@@ -435,6 +453,7 @@ void Session::run(std::string host, uint16_t port, std::string name) {
             spawn_applied_ = false;
             death_pending_ = false;
             remote_players_.clear();
+            remote_vehicles_.clear();
             remote_objects_.clear();
         }
         set_status("error:" + error);
@@ -826,6 +845,50 @@ void Session::run(std::string host, uint16_t port, std::string name) {
                 world_dirty_ = true;
                 PortLogInfo("samp", "RPC 66 armour %.1f", armour);
             }
+        } else if (rpc_id == 32) {
+            uint16_t joined = 0xFFFF;
+            uint8_t team = 0;
+            uint32_t raw_skin = 0;
+            float position[3] = {};
+            float heading = 0.0f;
+            uint32_t colour = 0;
+            uint8_t fighting_style = 0;
+            bool valid = reader.read_u16(joined) && reader.read_u8(team) &&
+                         reader.read_u32(raw_skin) && reader.read_float(position[0]) &&
+                         reader.read_float(position[1]) && reader.read_float(position[2]) &&
+                         reader.read_float(heading) && reader.read_u32(colour) &&
+                         reader.read_u8(fighting_style);
+            uint16_t unknown = 0;
+            for (int index = 0; valid && index < 11; ++index)
+                valid = reader.read_u16(unknown);
+            if (!valid) {
+                PortLogWarn("samp", "RPC 32 player add could not be parsed");
+            } else if (joined == player_id || joined == 0xFFFF) {
+                PortLogInfo("samp", "RPC 32 player add for local/invalid id=%u ignored",
+                            (unsigned)joined);
+            } else {
+                std::lock_guard<std::mutex> lock(mutex_);
+                RemotePlayer& remote = remote_players_[joined];
+                remote.id = joined;
+                remote.team = team;
+                remote.skin = raw_skin <= 311 ? static_cast<uint16_t>(raw_skin) : 0;
+                remote.has_skin = true;
+                remote.fighting_style = fighting_style;
+                for (int index = 0; index < 3; ++index)
+                    remote.position[index] = position[index];
+                heading_degrees_to_quat(heading, remote.rotation);
+                remote.colour = colour;
+                remote.health = 100.0f;
+                remote.armour = 0.0f;
+                remote.has_sync = true;
+                remote.last_seen_ms = steady_ms();
+                PortLogInfo("samp",
+                            "RPC 32 player add id=%u team=%u skin=%u pos=%.2f %.2f %.2f "
+                            "rot=%.2f colour=0x%08x fighting=%u npc=%d",
+                            (unsigned)joined, (unsigned)team, (unsigned)remote.skin,
+                            position[0], position[1], position[2], heading, (unsigned)colour,
+                            (unsigned)fighting_style, remote.is_npc ? 1 : 0);
+            }
         } else if (rpc_id == 44) {
             uint16_t object_id = 0xFFFF;
             uint32_t raw_model = 0;
@@ -924,6 +987,111 @@ void Session::run(std::string host, uint16_t port, std::string name) {
                     PortLogInfo("samp", "RPC 84 object material packets=%u last_object=%u",
                                 material_packets, (unsigned)object_id);
                 }
+            }
+        } else if (rpc_id == 164) {
+            uint16_t vehicle_id = 0xFFFF;
+            uint32_t raw_model = 0;
+            RemoteVehicle vehicle;
+            float heading = 0.0f;
+            uint32_t door_damage = 0;
+            uint32_t panel_damage = 0;
+            uint8_t light_damage = 0;
+            uint8_t tire_damage = 0;
+            uint8_t mod = 0;
+            uint32_t body_colour1 = 0;
+            uint32_t body_colour2 = 0;
+            bool valid = reader.read_u16(vehicle_id) && reader.read_u32(raw_model) &&
+                         reader.read_float(vehicle.position[0]) &&
+                         reader.read_float(vehicle.position[1]) &&
+                         reader.read_float(vehicle.position[2]) && reader.read_float(heading) &&
+                         reader.read_u8(vehicle.colour1) && reader.read_u8(vehicle.colour2) &&
+                         reader.read_float(vehicle.health) && reader.read_u8(vehicle.interior) &&
+                         reader.read_u32(door_damage) && reader.read_u32(panel_damage) &&
+                         reader.read_u8(light_damage) && reader.read_u8(tire_damage) &&
+                         reader.read_u8(vehicle.siren);
+            for (int index = 0; valid && index < 14; ++index)
+                valid = reader.read_u8(mod);
+            valid = valid && reader.read_u8(vehicle.paint_job) &&
+                    reader.read_u32(body_colour1) && reader.read_u32(body_colour2);
+            (void)door_damage;
+            (void)panel_damage;
+            (void)light_damage;
+            (void)tire_damage;
+            (void)body_colour1;
+            (void)body_colour2;
+            if (!valid) {
+                PortLogWarn("samp", "RPC 164 vehicle add could not be parsed");
+            } else if (raw_model < 400 || raw_model > 611 || vehicle_id == 0xFFFF) {
+                PortLogWarn("samp", "RPC 164 vehicle %u invalid model=%u",
+                            (unsigned)vehicle_id, (unsigned)raw_model);
+            } else {
+                vehicle.id = vehicle_id;
+                vehicle.model = static_cast<int32_t>(raw_model);
+                heading_degrees_to_quat(heading, vehicle.rotation);
+                vehicle.last_seen_ms = steady_ms();
+                std::lock_guard<std::mutex> lock(mutex_);
+                remote_vehicles_[vehicle_id] = vehicle;
+                PortLogInfo("samp",
+                            "RPC 164 vehicle add id=%u model=%d pos=%.2f %.2f %.2f rot=%.2f "
+                            "colours=%u/%u health=%.1f interior=%u siren=%u",
+                            (unsigned)vehicle_id, (int)vehicle.model, vehicle.position[0],
+                            vehicle.position[1], vehicle.position[2], heading,
+                            (unsigned)vehicle.colour1, (unsigned)vehicle.colour2, vehicle.health,
+                            (unsigned)vehicle.interior, (unsigned)vehicle.siren);
+            }
+        } else if (rpc_id == 165) {
+            uint16_t vehicle_id = 0xFFFF;
+            if (reader.read_u16(vehicle_id)) {
+                std::lock_guard<std::mutex> lock(mutex_);
+                remote_vehicles_.erase(vehicle_id);
+                PortLogInfo("samp", "RPC 165 vehicle remove id=%u", (unsigned)vehicle_id);
+            }
+        } else if (rpc_id == 159) {
+            uint16_t vehicle_id = 0xFFFF;
+            float position[3] = {};
+            if (reader.read_u16(vehicle_id) && reader.read_float(position[0]) &&
+                reader.read_float(position[1]) && reader.read_float(position[2])) {
+                std::lock_guard<std::mutex> lock(mutex_);
+                auto entry = remote_vehicles_.find(vehicle_id);
+                if (entry != remote_vehicles_.end()) {
+                    for (int index = 0; index < 3; ++index)
+                        entry->second.position[index] = position[index];
+                }
+            }
+        } else if (rpc_id == 160) {
+            uint16_t vehicle_id = 0xFFFF;
+            float heading = 0.0f;
+            if (reader.read_u16(vehicle_id) && reader.read_float(heading)) {
+                std::lock_guard<std::mutex> lock(mutex_);
+                auto entry = remote_vehicles_.find(vehicle_id);
+                if (entry != remote_vehicles_.end())
+                    heading_degrees_to_quat(heading, entry->second.rotation);
+            }
+        } else if (rpc_id == 147) {
+            uint16_t vehicle_id = 0xFFFF;
+            float health = 0.0f;
+            if (reader.read_u16(vehicle_id) && reader.read_float(health)) {
+                std::lock_guard<std::mutex> lock(mutex_);
+                auto entry = remote_vehicles_.find(vehicle_id);
+                if (entry != remote_vehicles_.end())
+                    entry->second.health = health;
+            }
+        } else if (rpc_id == 148) {
+            uint16_t trailer_id = 0xFFFF;
+            uint16_t vehicle_id = 0xFFFF;
+            if (reader.read_u16(trailer_id) && reader.read_u16(vehicle_id)) {
+                std::lock_guard<std::mutex> lock(mutex_);
+                auto entry = remote_vehicles_.find(vehicle_id);
+                if (entry != remote_vehicles_.end())
+                    entry->second.trailer = trailer_id;
+            }
+        } else if (rpc_id == 149) {
+            uint16_t vehicle_id = 0xFFFF;
+            if (reader.read_u16(vehicle_id)) {
+                std::lock_guard<std::mutex> lock(mutex_);
+                auto entry = remote_vehicles_.find(vehicle_id);
+                if (entry != remote_vehicles_.end())
+                    entry->second.trailer = 0xFFFF;
             }
         } else if (rpc_id == 153) {
             uint32_t target = 0;
@@ -1033,10 +1201,10 @@ void Session::run(std::string host, uint16_t port, std::string name) {
                 RemotePlayer& remote = remote_players_[joined];
                 remote.id = joined;
                 remote.colour = colour;
+                remote.is_npc = is_npc != 0;
                 remote.name = sanitize_dialog(name);
-                (void)is_npc;
-                PortLogInfo("samp", "RPC 137 player join id=%u name=%s", (unsigned)joined,
-                            remote.name.c_str());
+                PortLogInfo("samp", "RPC 137 player join id=%u name=%s npc=%d", (unsigned)joined,
+                            remote.name.c_str(), remote.is_npc ? 1 : 0);
             }
         } else if (rpc_id == 72) {
             uint16_t target = 0xFFFF;
@@ -1061,12 +1229,24 @@ void Session::run(std::string host, uint16_t port, std::string name) {
                 if (!send_rpc(103, reply.data(), static_cast<uint32_t>(reply.bit_size())))
                     return false;
             }
-        } else if (rpc_id == 138) {
+        } else if (rpc_id == 138 || rpc_id == 163) {
             uint16_t leaving = 0xFFFF;
             if (reader.read_u16(leaving)) {
-                PortLogInfo("samp", "RPC 138 player left id=%u", (unsigned)leaving);
+                PortLogInfo("samp", "RPC %u player left id=%u", (unsigned)rpc_id,
+                            (unsigned)leaving);
                 std::lock_guard<std::mutex> lock(mutex_);
                 remote_players_.erase(leaving);
+            }
+        } else if (rpc_id == 166) {
+            uint16_t dead = 0xFFFF;
+            if (reader.read_u16(dead)) {
+                std::lock_guard<std::mutex> lock(mutex_);
+                auto entry = remote_players_.find(dead);
+                if (entry != remote_players_.end()) {
+                    entry->second.health = 0.0f;
+                    entry->second.last_seen_ms = steady_ms();
+                }
+                PortLogInfo("samp", "RPC 166 player death id=%u", (unsigned)dead);
             }
         } else if (rpc_id == 130) {
             uint8_t reason = 0xFF;
@@ -1134,7 +1314,8 @@ void Session::run(std::string host, uint16_t port, std::string name) {
         if (current_ms - last_remote_purge >= 1000) {
             std::lock_guard<std::mutex> lock(mutex_);
             for (auto entry = remote_players_.begin(); entry != remote_players_.end();) {
-                if (current_ms - entry->second.last_seen_ms > 10000) {
+                if (entry->second.last_seen_ms != 0 &&
+                    current_ms - entry->second.last_seen_ms > 10000) {
                     PortLogInfo("samp", "remote player %u timed out", (unsigned)entry->first);
                     entry = remote_players_.erase(entry);
                 } else {
@@ -1323,12 +1504,232 @@ void Session::run(std::string host, uint16_t port, std::string name) {
                                     RemotePlayer& entry = remote_players_[remote.id];
                                     remote.skin = entry.skin;
                                     remote.has_skin = entry.has_skin;
+                                    remote.is_npc = entry.is_npc;
+                                    remote.team = entry.team;
+                                    remote.fighting_style = entry.fighting_style;
                                     remote.name = entry.name;
                                     remote.colour = entry.colour;
+                                    remote.has_sync = true;
                                     entry = remote;
                                 } else {
                                     PortLogWarn("samp", "remote player packet 207 parse failed (%zu bytes)",
                                                 packet.payload.size());
+                                }
+                            } else if (packet_id == 200) {
+                                BitReader reader(packet.payload);
+                                uint8_t ignored = 0;
+                                uint16_t sync_player = 0xFFFF;
+                                uint16_t vehicle_id = 0xFFFF;
+                                uint16_t analog = 0;
+                                uint16_t keys = 0;
+                                uint16_t car_health = 0;
+                                float w = 1.0f;
+                                float x = 0.0f;
+                                float y = 0.0f;
+                                float z = 0.0f;
+                                float position[3] = {};
+                                float velocity[3] = {};
+                                uint8_t health_armour = 0;
+                                uint8_t weapon = 0;
+                                bool has_siren = false;
+                                bool has_gear = false;
+                                bool has_train = false;
+                                bool has_trailer = false;
+                                uint16_t trailer_id = 0xFFFF;
+                                bool valid =
+                                    reader.read_u8(ignored) && reader.read_u16(sync_player) &&
+                                    reader.read_u16(vehicle_id) && reader.read_u16(analog) &&
+                                    reader.read_u16(analog) && reader.read_u16(keys) &&
+                                    reader.read_norm_quat(w, x, y, z) &&
+                                    reader.read_float(position[0]) &&
+                                    reader.read_float(position[1]) &&
+                                    reader.read_float(position[2]) &&
+                                    reader.read_vector(velocity[0], velocity[1], velocity[2]) &&
+                                    reader.read_u16(car_health) &&
+                                    reader.read_u8(health_armour) && reader.read_u8(weapon);
+                                if (valid) {
+                                    valid = reader.read_bit(has_siren) && reader.read_bit(has_gear) &&
+                                            reader.read_bit(has_train);
+                                    if (valid && has_train) {
+                                        float train_speed = 0.0f;
+                                        valid = reader.read_float(train_speed);
+                                    }
+                                    if (valid) {
+                                        valid = reader.read_bit(has_trailer);
+                                        if (valid && has_trailer)
+                                            valid = reader.read_u16(trailer_id);
+                                    }
+                                }
+                                if (!valid) {
+                                    PortLogWarn("samp", "vehicle sync 200 parse failed (%zu bytes)",
+                                                packet.payload.size());
+                                } else {
+                                    std::lock_guard<std::mutex> lock(mutex_);
+                                    auto remote = remote_players_.find(sync_player);
+                                    if (remote != remote_players_.end()) {
+                                        remote->second.has_sync = false;
+                                        remote->second.last_seen_ms = steady_ms();
+                                    }
+                                    auto entry = remote_vehicles_.find(vehicle_id);
+                                    if (entry == remote_vehicles_.end()) {
+                                        static bool logged_missing_vehicle = false;
+                                        if (!logged_missing_vehicle) {
+                                            logged_missing_vehicle = true;
+                                            PortLogWarn("samp",
+                                                        "vehicle sync 200 for unknown id=%u player=%u",
+                                                        (unsigned)vehicle_id,
+                                                        (unsigned)sync_player);
+                                        }
+                                    } else {
+                                        RemoteVehicle& vehicle = entry->second;
+                                        for (int index = 0; index < 3; ++index) {
+                                            vehicle.position[index] = position[index];
+                                            vehicle.velocity[index] = velocity[index];
+                                        }
+                                        vehicle.rotation[0] = x;
+                                        vehicle.rotation[1] = y;
+                                        vehicle.rotation[2] = z;
+                                        vehicle.rotation[3] = w;
+                                        vehicle.health = static_cast<float>(car_health);
+                                        vehicle.siren = has_siren ? 1 : 0;
+                                        if (has_trailer)
+                                            vehicle.trailer = trailer_id;
+                                        vehicle.last_seen_ms = steady_ms();
+                                    }
+                                }
+                            } else if (packet_id == 209) {
+                                BitReader reader(packet.payload);
+                                uint8_t ignored = 0;
+                                uint16_t sync_player = 0xFFFF;
+                                uint16_t vehicle_id = 0xFFFF;
+                                uint8_t seat = 0;
+                                float roll[3] = {};
+                                float direction[3] = {};
+                                float position[3] = {};
+                                float velocity[3] = {};
+                                float turn[3] = {};
+                                float health = 0.0f;
+                                const bool valid =
+                                    reader.read_u8(ignored) && reader.read_u16(sync_player) &&
+                                    reader.read_u16(vehicle_id) && reader.read_u8(seat) &&
+                                    reader.read_float(roll[0]) && reader.read_float(roll[1]) &&
+                                    reader.read_float(roll[2]) &&
+                                    reader.read_float(direction[0]) &&
+                                    reader.read_float(direction[1]) &&
+                                    reader.read_float(direction[2]) &&
+                                    reader.read_float(position[0]) &&
+                                    reader.read_float(position[1]) &&
+                                    reader.read_float(position[2]) &&
+                                    reader.read_float(velocity[0]) &&
+                                    reader.read_float(velocity[1]) &&
+                                    reader.read_float(velocity[2]) &&
+                                    reader.read_float(turn[0]) && reader.read_float(turn[1]) &&
+                                    reader.read_float(turn[2]) && reader.read_float(health);
+                                (void)seat;
+                                (void)roll;
+                                (void)direction;
+                                (void)turn;
+                                if (!valid) {
+                                    PortLogWarn("samp", "unoccupied sync 209 parse failed (%zu bytes)",
+                                                packet.payload.size());
+                                } else {
+                                    std::lock_guard<std::mutex> lock(mutex_);
+                                    auto entry = remote_vehicles_.find(vehicle_id);
+                                    if (entry != remote_vehicles_.end()) {
+                                        RemoteVehicle& vehicle = entry->second;
+                                        for (int index = 0; index < 3; ++index) {
+                                            vehicle.position[index] = position[index];
+                                            vehicle.velocity[index] = velocity[index];
+                                        }
+                                        vehicle.health = health;
+                                        vehicle.last_seen_ms = steady_ms();
+                                    }
+                                }
+                            } else if (packet_id == 210) {
+                                BitReader reader(packet.payload);
+                                uint8_t ignored = 0;
+                                uint16_t sync_player = 0xFFFF;
+                                uint16_t trailer_id = 0xFFFF;
+                                float position[3] = {};
+                                float w = 1.0f;
+                                float x = 0.0f;
+                                float y = 0.0f;
+                                float z = 0.0f;
+                                float velocity[3] = {};
+                                float turn[3] = {};
+                                const bool valid =
+                                    reader.read_u8(ignored) && reader.read_u16(sync_player) &&
+                                    reader.read_u16(trailer_id) &&
+                                    reader.read_float(position[0]) &&
+                                    reader.read_float(position[1]) &&
+                                    reader.read_float(position[2]) &&
+                                    reader.read_norm_quat(w, x, y, z) &&
+                                    reader.read_float(velocity[0]) &&
+                                    reader.read_float(velocity[1]) &&
+                                    reader.read_float(velocity[2]) &&
+                                    reader.read_float(turn[0]) && reader.read_float(turn[1]) &&
+                                    reader.read_float(turn[2]);
+                                (void)turn;
+                                if (!valid) {
+                                    PortLogWarn("samp", "trailer sync 210 parse failed (%zu bytes)",
+                                                packet.payload.size());
+                                } else {
+                                    std::lock_guard<std::mutex> lock(mutex_);
+                                    auto entry = remote_vehicles_.find(trailer_id);
+                                    if (entry != remote_vehicles_.end()) {
+                                        RemoteVehicle& vehicle = entry->second;
+                                        for (int index = 0; index < 3; ++index) {
+                                            vehicle.position[index] = position[index];
+                                            vehicle.velocity[index] = velocity[index];
+                                        }
+                                        vehicle.rotation[0] = x;
+                                        vehicle.rotation[1] = y;
+                                        vehicle.rotation[2] = z;
+                                        vehicle.rotation[3] = w;
+                                        vehicle.last_seen_ms = steady_ms();
+                                    }
+                                }
+                            } else if (packet_id == 211) {
+                                BitReader reader(packet.payload);
+                                uint8_t ignored = 0;
+                                uint16_t sync_player = 0xFFFF;
+                                uint16_t vehicle_id = 0xFFFF;
+                                uint8_t seat_flags = 0;
+                                uint8_t weapon = 0;
+                                uint8_t health = 0;
+                                uint8_t armour = 0;
+                                uint16_t analog = 0;
+                                float position[3] = {};
+                                const bool valid =
+                                    reader.read_u8(ignored) && reader.read_u16(sync_player) &&
+                                    reader.read_u16(vehicle_id) && reader.read_u8(seat_flags) &&
+                                    reader.read_u8(weapon) && reader.read_u8(health) &&
+                                    reader.read_u8(armour) && reader.read_u16(analog) &&
+                                    reader.read_u16(analog) && reader.read_u16(analog) &&
+                                    reader.read_float(position[0]) &&
+                                    reader.read_float(position[1]) &&
+                                    reader.read_float(position[2]);
+                                (void)seat_flags;
+                                (void)weapon;
+                                (void)health;
+                                (void)armour;
+                                if (!valid) {
+                                    PortLogWarn("samp", "passenger sync 211 parse failed (%zu bytes)",
+                                                packet.payload.size());
+                                } else {
+                                    std::lock_guard<std::mutex> lock(mutex_);
+                                    auto remote = remote_players_.find(sync_player);
+                                    if (remote != remote_players_.end()) {
+                                        remote->second.has_sync = false;
+                                        remote->second.last_seen_ms = steady_ms();
+                                    }
+                                    auto entry = remote_vehicles_.find(vehicle_id);
+                                    if (entry != remote_vehicles_.end()) {
+                                        RemoteVehicle& vehicle = entry->second;
+                                        for (int index = 0; index < 3; ++index)
+                                            vehicle.position[index] = position[index];
+                                        vehicle.last_seen_ms = steady_ms();
+                                    }
                                 }
                             } else if (packet_id == 32 || packet_id == 33) {
                                 PortLogError("samp", "server closed the connection (packet id=%u)",

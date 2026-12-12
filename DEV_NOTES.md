@@ -272,6 +272,13 @@ Last updated: 2026-12-12
 - Invisible CJ is fixed for the tested skins (4 -> 290, then 79); special-skin rendering is still to be visually confirmed.
 - Launcher join test no longer has the 5 s post-join cutoff; it waits up to the caller's 30 s and reports RPC 130 reasons.
 
+### Remote entity pipeline (1.1.14)
+
+- Remote-player lifecycle: `RemotePlayer` tracks `is_npc`, `has_sync`, `team`, and `fighting_style`. RPC 32 `WorldPlayerAdd` parses the spawn position, heading, skin, colour, and fighting style; RPC 137 marks NPCs; RPC 138/163 remove entries; RPC 166 sets health to 0; packet 207 preserves join metadata. The purge no longer deletes join entries that have `last_seen_ms == 0`.
+- Remote vehicles: `RemoteVehicle` entries are keyed by server vehicle ID. RPC 164 parses the 63-byte `NEW_VEHICLE`; RPC 165 removes; RPC 159/160/147/148/149 update position, heading, health, and trailer. Packets 200/209/210/211 consume server vehicle, unoccupied, trailer, and passenger sync, including the optional siren/landing-gear/train/trailer bits. Packets 200/211 also hide the player's on-foot ped while they are in a vehicle and refresh the player's timeout so they are not purged mid-drive.
+- Android engine: up to 64 nearby server vehicles (within 300 m) are created with `CCarCtrl::CreateCarForScript`, positioned from the server quaternion, given health/colour, and marked `STATUS_ABANDONED`, locked, and engine-off. They are removed when the session ends, the snapshot fails, or the server removes them.
+- Verification so far: host protocol test `UNIT_OK`; Android-target syntax-only compiles of `port/linux/platform/osw_linux.cpp` and `multiplayer_jni.cpp` succeed with RW 3.6 headers and SDL2 2.30.9. This work is not in the staged 1.1.13 APK; the 1.1.14 build and a device run in a populated area are still needed. The holding room streams no RPC 32/164 packets.
+
 ### Log capture steps (1.1.13)
 
 1. Install `/sdcard/Download/GTA-SA-Port-1.1.13-touch.apk` over 1.1.12 (same signing key).
@@ -291,3 +298,4 @@ Last updated: 2026-12-12
 6. If the room is visible but has no collision or looks untextured, inspect `HasColModel`, `AllSAMPCOLs.col`, object COL loading, and the `SAMP.ide` TXD references; RPC 84 and RPC 44 materials are currently parsed but not applied.
 7. If the server still reports FlyHack or a similar kick after RPC 53 and stopped sync, capture the exact packet/RPC sequence around death; the server-side anti-cheat rule is not in the client.
 8. Keep this file updated with the device result; if the build is good, remove the temporary `svr.alphasamp.ir` live-probe artifact notes and tag the release.
+9. Join a populated area and check the log for `RPC 32 player add`, `RPC 164 vehicle add`, packet 200/207 handling, `remote players: ... synced`, and `remote vehicles: active=...`; confirm remote peds and vehicles render and do not disturb local movement or trigger FlyHack.

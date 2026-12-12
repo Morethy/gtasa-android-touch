@@ -38,9 +38,10 @@ extern "C" void PortMultiplayerFrame() {
     if (!session.active()) {
         if (was_active) {
             was_active = false;
-            PortLogInfo("mpjni", "session inactive, clearing remote peds");
+            PortLogInfo("mpjni", "session inactive, clearing remote entities");
         }
         PortSampClearRemotePeds();
+        PortSampClearRemoteVehicles();
         PortSampClearRemoteObjects();
         last_remote_count = static_cast<size_t>(-1);
         return;
@@ -70,6 +71,36 @@ extern "C" void PortMultiplayerFrame() {
                 focus[index] = probe[index];
             have_focus = true;
         }
+    }
+
+    const std::vector<samp::RemoteVehicle> vehicles = session.remote_vehicles();
+    std::vector<SampRemoteVehicle> remote_vehicle_data;
+    remote_vehicle_data.reserve(vehicles.size());
+    for (const samp::RemoteVehicle& vehicle : vehicles) {
+        SampRemoteVehicle remote = {};
+        remote.id = vehicle.id;
+        remote.model = vehicle.model;
+        for (int index = 0; index < 3; ++index) {
+            remote.position[index] = vehicle.position[index];
+            remote.velocity[index] = vehicle.velocity[index];
+        }
+        for (int index = 0; index < 4; ++index)
+            remote.rotation[index] = vehicle.rotation[index];
+        remote.health = vehicle.health;
+        remote.colour1 = vehicle.colour1;
+        remote.colour2 = vehicle.colour2;
+        remote.interior = vehicle.interior;
+        remote.paint_job = vehicle.paint_job;
+        remote.siren = vehicle.siren;
+        remote.trailer = vehicle.trailer;
+        remote_vehicle_data.push_back(remote);
+    }
+    if (have_focus) {
+        PortSampUpdateRemoteVehicles(
+            remote_vehicle_data.empty() ? nullptr : remote_vehicle_data.data(),
+            static_cast<int>(remote_vehicle_data.size()), focus);
+    } else {
+        PortSampClearRemoteVehicles();
     }
 
     const std::vector<samp::RemoteObject> objects = session.remote_objects();
@@ -145,21 +176,20 @@ extern "C" void PortMultiplayerFrame() {
     float snapshot[12];
     if (!PortLocalPlayerSnapshot(snapshot)) {
         PortSampClearRemotePeds();
+        PortSampClearRemoteVehicles();
         PortSampClearRemoteObjects();
         last_remote_count = static_cast<size_t>(-1);
         return;
     }
 
     const std::vector<samp::RemotePlayer> remote = session.remote_players();
-    if (remote.size() != last_remote_count) {
-        last_remote_count = remote.size();
-        PortLogInfo("mpjni", "remote players: %zu", remote.size());
-    }
+    size_t visible_remote_count = 0;
     std::vector<SampRemotePed> peds;
     peds.reserve(remote.size());
     for (const samp::RemotePlayer& player : remote) {
-        if (player.last_seen_ms == 0)
+        if (!player.has_sync)
             continue;
+        visible_remote_count++;
         SampRemotePed ped = {};
         ped.id = player.id;
         ped.skin = player.skin;
@@ -170,6 +200,11 @@ extern "C" void PortMultiplayerFrame() {
         ped.health = player.health;
         ped.armour = player.armour;
         peds.push_back(ped);
+    }
+    if (visible_remote_count != last_remote_count) {
+        last_remote_count = visible_remote_count;
+        PortLogInfo("mpjni", "remote players: %zu synced of %zu joined", visible_remote_count,
+                    remote.size());
     }
     PortSampUpdateRemotePeds(peds.empty() ? nullptr : peds.data(),
                              static_cast<int>(peds.size()));

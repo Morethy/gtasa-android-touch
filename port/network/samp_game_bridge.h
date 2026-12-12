@@ -15,6 +15,21 @@ typedef struct SampRemotePed {
     float armour;
 } SampRemotePed;
 
+typedef struct SampRemoteVehicle {
+    uint16_t id;
+    int32_t model;
+    float position[3];
+    float rotation[4];
+    float velocity[3];
+    float health;
+    uint8_t colour1;
+    uint8_t colour2;
+    uint8_t interior;
+    uint8_t paint_job;
+    uint8_t siren;
+    uint16_t trailer;
+} SampRemoteVehicle;
+
 typedef struct SampRemoteObject {
     uint16_t id;
     int32_t model;
@@ -65,6 +80,9 @@ int PortSampApplySpawn(float x, float y, float z, float heading_degrees, int ski
 int PortSampApplyWorldState(const SampWorldState* state);
 void PortSampUpdateRemotePeds(const SampRemotePed* peds, int count);
 void PortSampClearRemotePeds(void);
+void PortSampUpdateRemoteVehicles(const SampRemoteVehicle* vehicles, int count,
+                                  const float* focus_position);
+void PortSampClearRemoteVehicles(void);
 void PortSampUpdateRemoteObjects(const SampRemoteObject* objects, int count,
                                  const float* focus_position);
 void PortSampClearRemoteObjects(void);

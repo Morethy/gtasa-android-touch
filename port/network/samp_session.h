@@ -23,6 +23,10 @@ struct RemotePlayer {
     uint16_t id = 0xFFFF;
     uint16_t skin = 0;
     bool has_skin = false;
+    bool is_npc = false;
+    bool has_sync = false;
+    uint8_t team = 0;
+    uint8_t fighting_style = 0;
     std::string name;
     uint32_t colour = 0;
     float position[3] = {};
@@ -32,6 +36,22 @@ struct RemotePlayer {
     float armour = 0.0f;
     uint16_t weapon = 0;
     uint16_t animation = 0;
+    uint64_t last_seen_ms = 0;
+};
+
+struct RemoteVehicle {
+    uint16_t id = 0xFFFF;
+    int32_t model = -1;
+    float position[3] = {};
+    float rotation[4] = {0.0f, 0.0f, 0.0f, 1.0f};
+    float velocity[3] = {};
+    float health = 1000.0f;
+    uint8_t colour1 = 0xFF;
+    uint8_t colour2 = 0xFF;
+    uint8_t interior = 0;
+    uint8_t paint_job = 0;
+    uint8_t siren = 0;
+    uint16_t trailer = 0xFFFF;
     uint64_t last_seen_ms = 0;
 };
 
@@ -127,6 +147,7 @@ public:
     bool take_world_update(WorldUpdate& update);
     void mark_spawn_applied();
     std::vector<RemotePlayer> remote_players() const;
+    std::vector<RemoteVehicle> remote_vehicles() const;
     std::vector<RemoteObject> remote_objects() const;
 
 private:
@@ -161,6 +182,7 @@ private:
     std::atomic<bool> spawn_applied_{false};
     uint64_t spawn_applied_at_ms_ = 0;
     std::map<uint16_t, RemotePlayer> remote_players_;
+    std::map<uint16_t, RemoteVehicle> remote_vehicles_;
     std::map<uint16_t, RemoteObject> remote_objects_;
 };
 
