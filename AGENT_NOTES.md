@@ -295,3 +295,8 @@ App version 1.1.22 (versionCode 45), `PORT_VERSION "1.1.22-touch"`. The
 RPC 103 response values are captured constants from the official 0.3.7-R4
 client; if the server still ignores them, the next check is whether they are
 session-specific (then capture another official session and compare).
+
+Build: commit `b7d489a0f`, CI run `48990519201`, APK
+`GTA-SA-Port-1.1.22-touch.apk` sha256
+`26b781a035a70e640d22b84ed5a5086c4ddb8c91782cc522a153dbef1ac26026`,
+copied to `/sdcard/GTA-SA-Port-1.1.22-touch.apk`.
