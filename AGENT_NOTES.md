@@ -272,11 +272,13 @@ the class response and never retries before `allow=2`.
 A full re-decode of the official 16:57 C>S stream exposed four remaining
 differences, all now fixed for 1.1.22:
 
-- RPC 103 replies. The official replies with type `0x04`, not the request
-  type `72`: `04 86 4f 02 43 80` for the first check and
-  `04 8b 20 42 53 80` for the second. The port was echoing `type=72` with the
-  old `0x3824f064`/`0x382504b2` values. 1.1.22 sends the two official R4
-  bodies in order.
+- RPC 103 replies. CORRECTED in 1.1.23: the "type 0x04" bodies below were a
+  bit-offset parse error (`/tmp/opencode/c2s_full.py` skipped the 4 bits
+  between the compressed length and the body). The real official bodies are
+  `48 64 f0 24 38 00` and `48 b2 04 25 38 00`, i.e. type 72, uptime
+  `0x3824f064`/`0x382504b2` little-endian, result 0. 1.1.22 sent the
+  misparsed type-4 bodies, the server ignored the check and brought back the
+  unsupported-version warning. 1.1.23 restores the type-72 replies.
 - RPC 83. The server's join-time RPC 83 (33 bits) is the textdraw-selection
   toggle; the official replies with RPC 83 `0f ff` (clickedid 4095). The port
   had it unhandled. 1.1.22 replies `0x0fff`.
@@ -300,3 +302,28 @@ Build: commit `b7d489a0f`, CI run `48990519201`, APK
 `GTA-SA-Port-1.1.22-touch.apk` sha256
 `26b781a035a70e640d22b84ed5a5086c4ddb8c91782cc522a153dbef1ac26026`,
 copied to `/sdcard/GTA-SA-Port-1.1.22-touch.apk`.
+
+## 1.1.23: restore the type-72 client-check replies
+
+1.1.22 on-device (session 143658) confirmed the regression: the server got
+the type-4 RPC 103 bodies, ignored them, never sent a second check, and the
+unsupported-version warning returned at 143669.202 together with the
+auto-login note. The class request fell back at 8 s (143666.189), the class
+response came at 143666.300, and the premature 1 s fallback sent RPC 52 at
+143667.339 before the note at 143669.307; still no `allow=2`, welcome,
+account skin, or server time.
+
+Re-decoding the official 16:57 C>S with the correct bit offset shows the
+RPC 103 body starts at bit 28, not bit 24: `48 64 f0 24 38 00` and
+`48 b2 04 25 38 00`. That is exactly the old port reply (type 72, uptime
+`0x3824f064`/`0x382504b2`, result 0). 1.1.23:
+
+- restores the type-72 replies and increments `check_replies` only after a
+  valid check request;
+- keeps RPC 128 gated on the second check (8 s fallback), so class is no
+  longer requested before the server finishes the checks;
+- keeps the RPC 83 `0x0fff` reply and the ignored empty RPC 61 dialog;
+- sends the first RPC 52 only after the auto-login note and the class
+  response + 190 ms; no pre-note fallback, matching the official order.
+
+App version 1.1.23 (versionCode 46), `PORT_VERSION "1.1.23-touch"`.

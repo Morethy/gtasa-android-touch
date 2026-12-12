@@ -1248,21 +1248,19 @@ void Session::run(std::string host, uint16_t port, std::string name) {
             uint16_t count = 0;
             if (reader.read_u8(type) && reader.read_u32(address) &&
                 reader.read_u16(offset) && reader.read_u16(count)) {
-                static const uint8_t kOfficialCheckReply1[6] = {
-                    0x04, 0x86, 0x4f, 0x02, 0x43, 0x80,
-                };
-                static const uint8_t kOfficialCheckReply2[6] = {
-                    0x04, 0x8b, 0x20, 0x42, 0x53, 0x80,
-                };
                 const uint32_t reply_index = check_replies++;
-                const uint8_t* reply_body =
-                    reply_index == 0 ? kOfficialCheckReply1 : kOfficialCheckReply2;
+                const uint32_t check_address =
+                    reply_index == 0 ? 0x3824f064u : 0x382504b2u;
                 PortLogInfo("samp",
                             "RPC 103 client check type=%u address=0x%08x offset=%u count=%u "
-                            "reply=%u",
+                            "reply=%u (0x%08x)",
                             (unsigned)type, (unsigned)address, (unsigned)offset, (unsigned)count,
-                            (unsigned)(reply_index + 1));
-                if (!send_rpc(103, std::vector<uint8_t>(reply_body, reply_body + 6), 48))
+                            (unsigned)(reply_index + 1), (unsigned)check_address);
+                BitWriter reply;
+                reply.write_u8(type);
+                reply.write_u32(check_address);
+                reply.write_u8(0);
+                if (!send_rpc(103, reply.data(), static_cast<uint32_t>(reply.bit_size())))
                     return false;
                 if (check_replies >= 2 && init_received && !class_sent) {
                     const std::vector<uint8_t> body{0, 0, 0, 0};
@@ -1919,16 +1917,13 @@ void Session::run(std::string host, uint16_t port, std::string name) {
 
         if (init_received && class_allowed && !spawned && !dialog_open) {
             const bool class_settled = now - class_time >= std::chrono::milliseconds(190);
-            const bool fallback_ready =
-                !login_noted && now - class_time >= std::chrono::seconds(1);
-            if (!spawn_requested && class_settled && (login_noted || fallback_ready)) {
+            if (!spawn_requested && class_settled && login_noted) {
                 if (!send_rpc(52, {}, 0)) {
                     finish("cannot request spawn");
                     return;
                 }
                 spawn_requested = true;
-                PortLogInfo("samp", "RPC 52 spawn notification sent (%s, %.0f ms after class)",
-                            login_noted ? "after auto-login" : "login note not seen",
+                PortLogInfo("samp", "RPC 52 spawn notification sent (after auto-login, %.0f ms after class)",
                             std::chrono::duration<double, std::milli>(now - class_time).count());
             }
         }
