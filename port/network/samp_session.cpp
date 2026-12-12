@@ -22,7 +22,7 @@ namespace samp {
 namespace {
 
 const char kJoinKey[] = "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA934";
-const char kJoinVersion[] = "0.3.7-R2";
+const char kJoinVersion[] = "0.3.7-R4";
 
 uint16_t read_u16(const uint8_t* data) {
     return static_cast<uint16_t>(data[0] | (data[1] << 8));
@@ -681,10 +681,17 @@ void Session::run(std::string host, uint16_t port, std::string name) {
                         parsed ? weapons[0] : 0u, parsed ? weapons[1] : 0u,
                         parsed ? weapons[2] : 0u, parsed ? ammo[0] : 0u, parsed ? ammo[1] : 0u,
                         parsed ? ammo[2] : 0u);
+            const bool sane = parsed && skin <= 311 &&
+                              position[0] > -100000.0f && position[0] < 100000.0f &&
+                              position[1] > -100000.0f && position[1] < 100000.0f &&
+                              position[2] > -100000.0f && position[2] < 100000.0f;
             if (!parsed) {
                 PortLogWarn("samp", "RPC 128 class response could not be parsed");
             } else if (outcome == 0) {
                 PortLogWarn("samp", "RPC 128 class not selectable yet (login dialog pending?)");
+                class_allowed = false;
+            } else if (!sane) {
+                PortLogWarn("samp", "RPC 128 class response ignored (invalid skin/position)");
                 class_allowed = false;
             } else {
                 class_allowed = true;
@@ -729,6 +736,12 @@ void Session::run(std::string host, uint16_t port, std::string name) {
                 spawned = true;
                 set_status("spawned:" + std::to_string(player_id));
                 push_event("system:Spawned as player " + std::to_string(player_id) + ".");
+            } else if (read && allow == 0 && !spawned) {
+                PortLogInfo("samp", "RPC 129 spawn not allowed yet; retry after login");
+                spawn_requested = false;
+                class_allowed = false;
+                class_retries = 0;
+                next_class_retry = Clock::now() + std::chrono::milliseconds(500);
             }
         } else if (rpc_id == 61) {
             uint16_t dialog_id = 0;
@@ -1223,8 +1236,8 @@ void Session::run(std::string host, uint16_t port, std::string name) {
                 PortLogInfo("samp", "RPC 103 client check type=%u address=0x%08x results=%u",
                             (unsigned)type, (unsigned)address, (unsigned)results);
                 BitWriter reply;
-                reply.write_u8(type);
-                reply.write_u32(address);
+                reply.write_u8(4);
+                reply.write_u32((address << 12) | 0x80u);
                 reply.write_u8(0);
                 if (!send_rpc(103, reply.data(), static_cast<uint32_t>(reply.bit_size())))
                     return false;
@@ -1827,6 +1840,8 @@ void Session::run(std::string host, uint16_t port, std::string name) {
                 }
                 dialog_open = false;
                 class_retries = 0;
+                class_allowed = false;
+                spawn_requested = false;
                 next_class_retry = now + std::chrono::milliseconds(500);
             }
         }

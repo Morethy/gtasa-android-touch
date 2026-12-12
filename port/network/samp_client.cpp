@@ -20,7 +20,7 @@ namespace samp {
 namespace {
 
 const char kJoinKey[] = "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA934";
-const char kJoinVersion[] = "0.3.7-R2";
+const char kJoinVersion[] = "0.3.7-R4";
 
 void append_u16(std::vector<uint8_t>& out, uint16_t value) {
     out.push_back(static_cast<uint8_t>(value & 0xFF));
