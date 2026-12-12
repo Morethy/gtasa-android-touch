@@ -27,6 +27,7 @@
 #include "Core/Pools.h"
 #include "ModelInfo/ModelInfo.h"
 #include "Objects/Object.h"
+#include "Objects/CutsceneObject.h"
 #include "Peds/copped.h"
 #include "Peds/population.h"
 #endif
