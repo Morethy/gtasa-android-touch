@@ -256,3 +256,42 @@ after 1.5 s. The incoming RPC 129 `allow != 0` path still sends the second
 RPC 52 and marks the player spawned, which starts position sync. This should
 move the account from "auto-login note only" to a real server spawn.
 1.1.21 built by workflow run 48987233169; APK `/sdcard/GTA-SA-Port-1.1.21-touch.apk`, sha256 `c6f292890fd17ce947ff5d7a81a37b2b88d5f991dd5fafa0c6aabcdfc670b449`.
+
+## 1.1.22: match the official client checks before class/spawn
+
+The 1.1.21 log still got only `Note> Account has been automatically logged in.`
+and no welcome, account-unlock messages, RPC 129 `allow=2`, or server spawn.
+The two `First login into the server.` lines at 141618.942 and 141649.289 are
+the gamemode's replies to chat (`hi` at 141618.878, `/join` at 141649.236), so
+the account is still not logged into the gamemode even though the anti-cheat
+auto-login note arrived. The 1.1.21 RPC 52 went out at 141605.609, 330 ms
+after the class response (212 ms after the note), and a pre-allow retry went
+out at 141607.124. The official 16:57 capture sends RPC 52 only 193 ms after
+the class response and never retries before `allow=2`.
+
+A full re-decode of the official 16:57 C>S stream exposed four remaining
+differences, all now fixed for 1.1.22:
+
+- RPC 103 replies. The official replies with type `0x04`, not the request
+  type `72`: `04 86 4f 02 43 80` for the first check and
+  `04 8b 20 42 53 80` for the second. The port was echoing `type=72` with the
+  old `0x3824f064`/`0x382504b2` values. 1.1.22 sends the two official R4
+  bodies in order.
+- RPC 83. The server's join-time RPC 83 (33 bits) is the textdraw-selection
+  toggle; the official replies with RPC 83 `0f ff` (clickedid 4095). The port
+  had it unhandled. 1.1.22 replies `0x0fff`.
+- RPC 61 id=65535. The official does not answer the empty client-check
+  dialog; the port auto-answered it with RPC 62. 1.1.22 ignores the empty
+  dialog and only answers real dialogs.
+- Class/spawn timing. The official sends RPC 128 once, after the second RPC
+  103 check, then RPC 52 193 ms after the class response. 1.1.22 no longer
+  sends RPC 128 on InitGame; it sends it in the RPC 103 handler after check
+  two (8 s fallback), and sends the first RPC 52 at class + 190 ms once the
+  auto-login note is present (1 s fallback). The pre-allow RPC 52 retry is
+  gone. RPC 129 `allow=0` now clears the class state and re-requests the
+  class instead of spamming spawn.
+
+App version 1.1.22 (versionCode 45), `PORT_VERSION "1.1.22-touch"`. The
+RPC 103 response values are captured constants from the official 0.3.7-R4
+client; if the server still ignores them, the next check is whether they are
+session-specific (then capture another official session and compare).

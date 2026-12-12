@@ -513,7 +513,6 @@ void Session::run(std::string host, uint16_t port, std::string name) {
     bool dialog_open = false;
     bool login_noted = false;
     int class_retries = 0;
-    int spawn_notifications = 0;
     uint16_t player_id = 0xFFFF;
     uint32_t token = 0;
     Clock::time_point last_open = Clock::now();
@@ -521,8 +520,6 @@ void Session::run(std::string host, uint16_t port, std::string name) {
     Clock::time_point join_time;
     Clock::time_point last_sync;
     Clock::time_point class_time;
-    Clock::time_point login_noted_at;
-    Clock::time_point spawn_notified_at;
     Clock::time_point next_class_retry = Clock::now() + std::chrono::seconds(2);
     uint64_t last_remote_purge = 0;
     uint64_t tx_raw_count = 0;
@@ -648,11 +645,11 @@ void Session::run(std::string host, uint16_t port, std::string name) {
                 set_status("joined:" + std::to_string(player_id));
                 push_event("system:Joined server as player " +
                            std::to_string(player_id) + ".");
-                if (!class_sent) {
+                if (!class_sent && check_replies >= 2) {
                     const std::vector<uint8_t> body{0, 0, 0, 0};
                     if (!send_rpc(128, body, 32))
                         return false;
-                    PortLogInfo("samp", "RPC 128 RequestClass sent (32-bit class 0)");
+                    PortLogInfo("samp", "RPC 128 RequestClass sent after client checks (32-bit class 0)");
                     class_sent = true;
                 }
                 next_class_retry = Clock::now() + std::chrono::seconds(2);
@@ -742,10 +739,12 @@ void Session::run(std::string host, uint16_t port, std::string name) {
                 set_status("spawned:" + std::to_string(player_id));
                 push_event("system:Spawned as player " + std::to_string(player_id) + ".");
             } else if (read && allow == 0 && !spawned) {
-                PortLogInfo("samp", "RPC 129 spawn not allowed yet; retry after login");
+                PortLogInfo("samp", "RPC 129 spawn not allowed yet; re-requesting class");
                 spawn_requested = false;
+                class_allowed = false;
+                class_sent = false;
                 class_retries = 0;
-                next_class_retry = Clock::now() + std::chrono::milliseconds(500);
+                next_class_retry = Clock::now() + std::chrono::seconds(1);
             }
         } else if (rpc_id == 61) {
             uint16_t dialog_id = 0;
@@ -774,13 +773,6 @@ void Session::run(std::string host, uint16_t port, std::string name) {
                 {
                     std::lock_guard<std::mutex> lock(mutex_);
                     if (empty_check) {
-                        DialogResponse reply;
-                        reply.id = dialog.id;
-                        reply.response = 1;
-                        reply.list_item = 0;
-                        if (dialog_responses_.size() >= 8)
-                            dialog_responses_.pop_front();
-                        dialog_responses_.push_back(reply);
                         dialog_ = Dialog();
                         dialog_active_ = false;
                     } else {
@@ -795,7 +787,8 @@ void Session::run(std::string host, uint16_t port, std::string name) {
                             dialog.id, (unsigned)dialog.style, dialog.title.size(),
                             dialog.body.size(), dialog.button1.size(), dialog.button2.size());
                 if (empty_check)
-                    PortLogInfo("samp", "RPC 61 empty client-check dialog auto-answered");
+                    PortLogInfo("samp",
+                                "RPC 61 empty client-check dialog ignored (matches official)");
             }
         } else if (rpc_id == 68) {
             uint8_t team = 0;
@@ -1251,19 +1244,43 @@ void Session::run(std::string host, uint16_t port, std::string name) {
         } else if (rpc_id == 103) {
             uint8_t type = 0;
             uint32_t address = 0;
-            uint8_t results = 0;
-            if (reader.read_u8(type) && reader.read_u32(address) && reader.read_u8(results)) {
-                PortLogInfo("samp", "RPC 103 client check type=%u address=0x%08x results=%u",
-                            (unsigned)type, (unsigned)address, (unsigned)results);
-                const uint32_t check_address =
-                    check_replies++ == 0 ? 0x3824f064u : 0x382504b2u;
-                PortLogInfo("samp", "RPC 103 client check reply address=0x%08x",
-                            (unsigned)check_address);
+            uint16_t offset = 0;
+            uint16_t count = 0;
+            if (reader.read_u8(type) && reader.read_u32(address) &&
+                reader.read_u16(offset) && reader.read_u16(count)) {
+                static const uint8_t kOfficialCheckReply1[6] = {
+                    0x04, 0x86, 0x4f, 0x02, 0x43, 0x80,
+                };
+                static const uint8_t kOfficialCheckReply2[6] = {
+                    0x04, 0x8b, 0x20, 0x42, 0x53, 0x80,
+                };
+                const uint32_t reply_index = check_replies++;
+                const uint8_t* reply_body =
+                    reply_index == 0 ? kOfficialCheckReply1 : kOfficialCheckReply2;
+                PortLogInfo("samp",
+                            "RPC 103 client check type=%u address=0x%08x offset=%u count=%u "
+                            "reply=%u",
+                            (unsigned)type, (unsigned)address, (unsigned)offset, (unsigned)count,
+                            (unsigned)(reply_index + 1));
+                if (!send_rpc(103, std::vector<uint8_t>(reply_body, reply_body + 6), 48))
+                    return false;
+                if (check_replies >= 2 && init_received && !class_sent) {
+                    const std::vector<uint8_t> body{0, 0, 0, 0};
+                    if (!send_rpc(128, body, 32))
+                        return false;
+                    PortLogInfo("samp",
+                                "RPC 128 RequestClass sent after second client check "
+                                "(32-bit class 0)");
+                    class_sent = true;
+                    next_class_retry = Clock::now() + std::chrono::seconds(2);
+                }
+            }
+        } else if (rpc_id == 83) {
+            if (bit_length >= 33) {
+                PortLogInfo("samp", "RPC 83 select-textdraw toggle; replying clickedid=4095");
                 BitWriter reply;
-                reply.write_u8(type);
-                reply.write_u32(check_address);
-                reply.write_u8(0);
-                if (!send_rpc(103, reply.data(), static_cast<uint32_t>(reply.bit_size())))
+                reply.write_u16(0x0FFFu);
+                if (!send_rpc(83, reply.data(), 16))
                     return false;
             }
         } else if (rpc_id == 138 || rpc_id == 163) {
@@ -1317,8 +1334,8 @@ void Session::run(std::string host, uint16_t port, std::string name) {
                 const std::string message = sanitize(text);
                 if (!login_noted && message.find("automatically logged in") != std::string::npos) {
                     login_noted = true;
-                    login_noted_at = Clock::now();
-                    PortLogInfo("samp", "auto-login note received; delaying spawn notification");
+                    PortLogInfo("samp",
+                                "auto-login note received; spawn notification waits for class + 190 ms");
                 }
                 push_event("system:" + message);
             } else {
@@ -1883,42 +1900,36 @@ void Session::run(std::string host, uint16_t port, std::string name) {
             }
         }
 
+        const bool class_gate =
+            check_replies >= 2 || now - join_time >= std::chrono::seconds(8);
         if (init_received && !spawned && !class_allowed && !dialog_open && class_retries < 8 &&
-            now >= next_class_retry) {
+            now >= next_class_retry && class_gate) {
             const std::vector<uint8_t> body{0, 0, 0, 0};
             if (!send_rpc(128, body, 32))
                 return;
+            if (!class_sent) {
+                class_sent = true;
+                PortLogInfo("samp", "RPC 128 RequestClass sent (client-check fallback)");
+            } else {
+                PortLogInfo("samp", "RPC 128 RequestClass retry %d/8", class_retries + 1);
+            }
             ++class_retries;
-            PortLogInfo("samp", "RPC 128 RequestClass retry %d/8", class_retries);
             next_class_retry = now + std::chrono::seconds(2);
         }
 
         if (init_received && class_allowed && !spawned && !dialog_open) {
-            const bool class_settled = now - class_time >= std::chrono::milliseconds(200);
-            const bool login_ready =
-                login_noted && now - login_noted_at >= std::chrono::milliseconds(200);
+            const bool class_settled = now - class_time >= std::chrono::milliseconds(190);
             const bool fallback_ready =
                 !login_noted && now - class_time >= std::chrono::seconds(1);
-            if (!spawn_requested && class_settled && (login_ready || fallback_ready)) {
+            if (!spawn_requested && class_settled && (login_noted || fallback_ready)) {
                 if (!send_rpc(52, {}, 0)) {
                     finish("cannot request spawn");
                     return;
                 }
                 spawn_requested = true;
-                spawn_notified_at = now;
-                ++spawn_notifications;
                 PortLogInfo("samp", "RPC 52 spawn notification sent (%s, %.0f ms after class)",
                             login_noted ? "after auto-login" : "login note not seen",
                             std::chrono::duration<double, std::milli>(now - class_time).count());
-            } else if (spawn_requested && spawn_notifications < 2 &&
-                       now - spawn_notified_at >= std::chrono::milliseconds(1500)) {
-                if (!send_rpc(52, {}, 0)) {
-                    finish("cannot request spawn");
-                    return;
-                }
-                spawn_notified_at = now;
-                ++spawn_notifications;
-                PortLogInfo("samp", "RPC 52 spawn notification retry %d", spawn_notifications);
             }
         }
 
