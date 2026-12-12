@@ -255,3 +255,4 @@ RPC 52. If the server still has not allowed the spawn, it retries RPC 52 once
 after 1.5 s. The incoming RPC 129 `allow != 0` path still sends the second
 RPC 52 and marks the player spawned, which starts position sync. This should
 move the account from "auto-login note only" to a real server spawn.
+1.1.21 built by workflow run 48987233169; APK `/sdcard/GTA-SA-Port-1.1.21-touch.apk`, sha256 `c6f292890fd17ce947ff5d7a81a37b2b88d5f991dd5fafa0c6aabcdfc670b449`.
