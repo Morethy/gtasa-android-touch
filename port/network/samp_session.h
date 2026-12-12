@@ -44,6 +44,21 @@ struct PlayerState {
     bool valid = false;
 };
 
+struct RemoteObject {
+    uint16_t id = 0xFFFF;
+    int32_t model = -1;
+    float position[3] = {};
+    float rotation[3] = {};
+    float draw_distance = 0.0f;
+    uint8_t no_camera_collision = 0;
+    uint16_t attached_vehicle = 0xFFFF;
+    uint16_t attached_object = 0xFFFF;
+    float attach_offset[3] = {};
+    float attach_rotation[3] = {};
+    uint8_t sync_rotation = 0;
+    uint8_t material_count = 0;
+};
+
 struct Dialog {
     int id = 0;
     int style = 0;
@@ -111,6 +126,7 @@ public:
     bool take_world_update(WorldUpdate& update);
     void mark_spawn_applied();
     std::vector<RemotePlayer> remote_players() const;
+    std::vector<RemoteObject> remote_objects() const;
 
 private:
     void run(std::string host, uint16_t port, std::string name);
@@ -140,6 +156,7 @@ private:
     std::atomic<bool> spawn_applied_{false};
     uint64_t spawn_applied_at_ms_ = 0;
     std::map<uint16_t, RemotePlayer> remote_players_;
+    std::map<uint16_t, RemoteObject> remote_objects_;
 };
 
 }  // namespace samp

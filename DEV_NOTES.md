@@ -206,7 +206,13 @@ Last updated: 2026-12-11
 - A second 1.1.9 run with `/quest` (same log, 14,172 lines) reaches `spawned:305`; `/quest` is sent and echoed, but controls stay 0 and the client remains at the class spawn because a duplicate spawn overrides the server's holding position.
 - 1.1.10 contains the spawn-override fix; it is built and delivered, awaiting a device retest.
 - In the first 1.1.9 run the remaining symptom was the server's intro state: interior 10, `controllable 0`, and position `1437.29 -1069.03 -64.93`; the server asks for `/quest`. The player fell, `RemoveFallenPeds` recovered them at `1439.75 -1042.29 23.83`, and the world/radar stayed culled.
-- The client ignores 645 RPC 44 `CreateObject` calls in that session. Object support is now the main code gap, but the packet log has no payloads; pre-login host-probe objects were all map content, not the holding room.
+- In 1.1.9/1.1.10 the client ignores 645 RPC 44 `CreateObject` calls in that session. 1.1.11 adds object support, but that build has not run on a device yet.
+- 1.1.11 work in progress (unbuilt): RPC 44/45/46/47 object state and object creation/streaming/destruction are implemented, and remote NPCs now have their speech entity reinitialized and disabled after creation and after a skin change.
+  - `RemoteObject` keeps the server object ID, model, position, rotation, draw distance, camera-collision flag, attachment data, and material count. RPC 84 material packets are consumed but not applied visually.
+  - RPC 44 positions/rotations are three raw floats, not compressed vectors; this was verified against both `samp-research` `ScrCreateObject` and open.mp `CreateObject`, and the parser was corrected before building.
+  - Objects are `CObject::Create(model, false)` with `ObjectCreatedBy=MISSION_OBJECT`, then positioned, oriented (degrees to radians), `UpdateRwMatrix`/`UpdateRwFrame`, and `CWorld::Add`. RPC 45/46 move/rotate existing engine objects; RPC 47 removes them.
+  - The port keeps at most 280 remote objects (the engine pool is 350), nearest first within 350 m of the local player/spawn, and requests models with priority within 60 m. Existing objects re-request an unloaded model so a scene load cannot leave them invisible.
+  - `ConfigureRemotePedVoice` calls `Terminate`, `Initialise(ped)`, and `DisablePedSpeech(1)`; this both fixes a stale CJ voice and silences server NPCs whose voice data is not client-authoritative.
 - A host probe can finish the registration dialog flow up to `Verify Number`, but a new account needs an SMS code. Use the user's verified account to capture post-login RPC 44 payloads.
 - Remote players with special skins still fall back to `MODEL_MALE01`; only the local player's special skin uses slot 0. Extend the special-slot allocator if remote special skins are needed.
 - Invisible CJ is fixed for the tested skins (4 -> 290, then 79); special-skin rendering is still to be visually confirmed.
@@ -223,8 +229,8 @@ Last updated: 2026-12-11
 
 ### Immediate next actions
 
-1. Install `/sdcard/GTA-SA-Port-1.1.10-touch.apk`, log in, and send `/quest`; check that sync stays at the server holding position around `1437,-1069` and that the server sends the later `-64.93` update and/or `controllable 1`.
-2. Confirm the log no longer shows `pending spawn` re-applied after `world state ... pos=1437.29`; duplicate RPC 68/128 should log `duplicate spawn ignored`.
-3. If the world is still void, add RPC 44 payload logging (or finish the host probe with the user's verified account), decode the post-login objects, and implement minimal `CObject` creation/streaming for RPC 44.
-4. If the dialog body is garbled, compare the Huffman decoder against the raw RPC 61 payload; if the server uses a custom model (DL), add the missing `CustomModelID` fields for RPC 68/128.
+1. Build 1.1.11 only after explicit authorization; install it over 1.1.10, log in, answer the intro dialog, and send `/quest`.
+2. Check the new `RPC 44 object ...` and `remote objects: active=...` lines: the holding-room objects should now exist and stream in around `1437,-1069`; check whether collisions/floor are present.
+3. If the room is visible but has no collision or looks untextured, inspect whether object COL/material application is needed; RPC 84 and RPC 44 materials are currently parsed but not applied.
+4. If remote NPCs move their mouths but stay silent, that is the intended `DisablePedSpeech` behavior; if CJ voice is still heard, attach the log lines around `remote peds: created/skin` and the `Terminate`/`Initialise` path.
 5. Keep this file updated with the device result; if this build is good, remove the temporary `svr.alphasamp.ir` live-probe artifact notes and tag the release.

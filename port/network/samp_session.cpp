@@ -49,6 +49,35 @@ bool SpawnMatches(const SpawnInfo& left, const SpawnInfo& right) {
     return true;
 }
 
+bool SkipObjectMaterial(BitReader& reader, uint8_t type) {
+    uint8_t material_index = 0;
+    if (!reader.read_u8(material_index))
+        return false;
+    if (type == 1) {
+        uint16_t model = 0;
+        uint32_t colour = 0;
+        std::string txd;
+        std::string texture;
+        return reader.read_u16(model) && reader.read_dynstr8(txd) &&
+               reader.read_dynstr8(texture) && reader.read_u32(colour);
+    }
+    if (type == 2) {
+        uint8_t material_size = 0;
+        uint8_t font_size = 0;
+        uint8_t bold = 0;
+        uint8_t alignment = 0;
+        uint32_t font_colour = 0;
+        uint32_t background_colour = 0;
+        std::string font;
+        std::string text;
+        return reader.read_u8(material_size) && reader.read_dynstr8(font) &&
+               reader.read_u8(font_size) && reader.read_u8(bold) &&
+               reader.read_u32(font_colour) && reader.read_u32(background_colour) &&
+               reader.read_u8(alignment) && reader.read_compressed_str(text, 2048);
+    }
+    return false;
+}
+
 float percent_from_nibble(uint8_t value) {
     if (value == 0x0F)
         return 100.0f;
@@ -200,6 +229,7 @@ bool Session::start(const std::string& host, uint16_t port, const std::string& n
         spawn_pending_ = false;
         spawn_applied_ = false;
         remote_players_.clear();
+        remote_objects_.clear();
     }
 
     push_event("system:Joining " + host + ":" + std::to_string(port) + " as " + name + ".");
@@ -338,6 +368,15 @@ std::vector<RemotePlayer> Session::remote_players() const {
     return players;
 }
 
+std::vector<RemoteObject> Session::remote_objects() const {
+    std::lock_guard<std::mutex> lock(mutex_);
+    std::vector<RemoteObject> objects;
+    objects.reserve(remote_objects_.size());
+    for (const auto& entry : remote_objects_)
+        objects.push_back(entry.second);
+    return objects;
+}
+
 void Session::set_status(const std::string& status) {
     std::lock_guard<std::mutex> lock(mutex_);
     if (status_ != status)
@@ -374,6 +413,7 @@ void Session::run(std::string host, uint16_t port, std::string name) {
             spawn_pending_ = false;
             spawn_applied_ = false;
             remote_players_.clear();
+            remote_objects_.clear();
         }
         set_status("error:" + error);
         push_event("system:" + error);
@@ -763,6 +803,105 @@ void Session::run(std::string host, uint16_t port, std::string name) {
                 world_.fields |= kWorldArmour;
                 world_dirty_ = true;
                 PortLogInfo("samp", "RPC 66 armour %.1f", armour);
+            }
+        } else if (rpc_id == 44) {
+            uint16_t object_id = 0xFFFF;
+            uint32_t raw_model = 0;
+            RemoteObject object;
+            bool valid = reader.read_u16(object_id) && reader.read_u32(raw_model) &&
+                         reader.read_float(object.position[0]) &&
+                         reader.read_float(object.position[1]) &&
+                         reader.read_float(object.position[2]) &&
+                         reader.read_float(object.rotation[0]) &&
+                         reader.read_float(object.rotation[1]) &&
+                         reader.read_float(object.rotation[2]) &&
+                         reader.read_float(object.draw_distance) &&
+                         reader.read_u8(object.no_camera_collision) &&
+                         reader.read_u16(object.attached_vehicle) &&
+                         reader.read_u16(object.attached_object);
+            if (!valid) {
+                PortLogWarn("samp", "RPC 44 object header could not be parsed");
+            } else if (object.attached_vehicle != 0xFFFF || object.attached_object != 0xFFFF) {
+                valid = reader.read_float(object.attach_offset[0]) &&
+                        reader.read_float(object.attach_offset[1]) &&
+                        reader.read_float(object.attach_offset[2]) &&
+                        reader.read_float(object.attach_rotation[0]) &&
+                        reader.read_float(object.attach_rotation[1]) &&
+                        reader.read_float(object.attach_rotation[2]) &&
+                        reader.read_u8(object.sync_rotation);
+                if (!valid)
+                    PortLogWarn("samp", "RPC 44 object attachment could not be parsed");
+            }
+            if (valid && object_id != 0xFFFF) {
+                valid = reader.read_u8(object.material_count);
+                for (uint8_t index = 0; valid && index < object.material_count; ++index) {
+                    uint8_t material_type = 0;
+                    valid = reader.read_u8(material_type) &&
+                            SkipObjectMaterial(reader, material_type);
+                }
+                object.id = object_id;
+                object.model = static_cast<int32_t>(raw_model);
+                if (!valid) {
+                    PortLogWarn("samp", "RPC 44 object %u materials could not be parsed",
+                                (unsigned)object_id);
+                } else if (object.model < 0 || object.model >= 20000) {
+                    PortLogWarn("samp", "RPC 44 object %u has invalid model %d",
+                                (unsigned)object_id, (int)object.model);
+                } else {
+                    std::lock_guard<std::mutex> lock(mutex_);
+                    remote_objects_[object_id] = object;
+                    PortLogInfo("samp",
+                                "RPC 44 object id=%u model=%d pos=%.2f %.2f %.2f rot=%.2f %.2f %.2f "
+                                "dist=%.1f nocam=%u attached=%u/%u materials=%u",
+                                (unsigned)object_id, (int)object.model, object.position[0],
+                                object.position[1], object.position[2], object.rotation[0],
+                                object.rotation[1], object.rotation[2], object.draw_distance,
+                                (unsigned)object.no_camera_collision,
+                                (unsigned)object.attached_vehicle, (unsigned)object.attached_object,
+                                (unsigned)object.material_count);
+                }
+            }
+        } else if (rpc_id == 45) {
+            uint16_t object_id = 0xFFFF;
+            float position[3] = {};
+            if (reader.read_u16(object_id) && reader.read_float(position[0]) &&
+                reader.read_float(position[1]) && reader.read_float(position[2])) {
+                std::lock_guard<std::mutex> lock(mutex_);
+                auto entry = remote_objects_.find(object_id);
+                if (entry != remote_objects_.end()) {
+                    for (int index = 0; index < 3; ++index)
+                        entry->second.position[index] = position[index];
+                }
+            }
+        } else if (rpc_id == 46) {
+            uint16_t object_id = 0xFFFF;
+            float rotation[3] = {};
+            if (reader.read_u16(object_id) && reader.read_float(rotation[0]) &&
+                reader.read_float(rotation[1]) && reader.read_float(rotation[2])) {
+                std::lock_guard<std::mutex> lock(mutex_);
+                auto entry = remote_objects_.find(object_id);
+                if (entry != remote_objects_.end()) {
+                    for (int index = 0; index < 3; ++index)
+                        entry->second.rotation[index] = rotation[index];
+                }
+            }
+        } else if (rpc_id == 47) {
+            uint16_t object_id = 0xFFFF;
+            if (reader.read_u16(object_id)) {
+                std::lock_guard<std::mutex> lock(mutex_);
+                remote_objects_.erase(object_id);
+            }
+        } else if (rpc_id == 84) {
+            uint16_t object_id = 0xFFFF;
+            uint8_t material_type = 0;
+            if (reader.read_u16(object_id) && reader.read_u8(material_type) &&
+                SkipObjectMaterial(reader, material_type)) {
+                static unsigned material_packets = 0;
+                ++material_packets;
+                if (material_packets == 1 || material_packets % 100 == 0) {
+                    PortLogInfo("samp", "RPC 84 object material packets=%u last_object=%u",
+                                material_packets, (unsigned)object_id);
+                }
             }
         } else if (rpc_id == 153) {
             uint32_t target = 0;

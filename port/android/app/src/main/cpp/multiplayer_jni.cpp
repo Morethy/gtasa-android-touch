@@ -39,6 +39,7 @@ extern "C" void PortMultiplayerFrame() {
             PortLogInfo("mpjni", "session inactive, clearing remote peds");
         }
         PortSampClearRemotePeds();
+        PortSampClearRemoteObjects();
         last_remote_count = static_cast<size_t>(-1);
         return;
     }
@@ -48,9 +49,56 @@ extern "C" void PortMultiplayerFrame() {
     }
 
     samp::SpawnInfo spawn;
-    if (session.pending_spawn_info(spawn)) {
+    const bool has_pending_spawn = session.pending_spawn_info(spawn);
+    if (has_pending_spawn) {
         PortLogInfo("mpjni", "pending spawn skin=%d pos=%.2f %.2f %.2f heading=%.3f", spawn.skin,
                     spawn.position[0], spawn.position[1], spawn.position[2], spawn.rotation);
+    }
+
+    float focus[3] = {};
+    bool have_focus = false;
+    if (has_pending_spawn) {
+        for (int index = 0; index < 3; ++index)
+            focus[index] = spawn.position[index];
+        have_focus = true;
+    } else {
+        float probe[12];
+        if (PortLocalPlayerSnapshot(probe)) {
+            for (int index = 0; index < 3; ++index)
+                focus[index] = probe[index];
+            have_focus = true;
+        }
+    }
+
+    const std::vector<samp::RemoteObject> objects = session.remote_objects();
+    std::vector<SampRemoteObject> remote_objects;
+    remote_objects.reserve(objects.size());
+    for (const samp::RemoteObject& object : objects) {
+        SampRemoteObject remote = {};
+        remote.id = object.id;
+        remote.model = object.model;
+        for (int index = 0; index < 3; ++index) {
+            remote.position[index] = object.position[index];
+            remote.rotation[index] = object.rotation[index];
+            remote.attach_offset[index] = object.attach_offset[index];
+            remote.attach_rotation[index] = object.attach_rotation[index];
+        }
+        remote.draw_distance = object.draw_distance;
+        remote.no_camera_collision = object.no_camera_collision;
+        remote.attached_vehicle = object.attached_vehicle;
+        remote.attached_object = object.attached_object;
+        remote.sync_rotation = object.sync_rotation;
+        remote.material_count = object.material_count;
+        remote_objects.push_back(remote);
+    }
+    if (have_focus) {
+        PortSampUpdateRemoteObjects(remote_objects.empty() ? nullptr : remote_objects.data(),
+                                    static_cast<int>(remote_objects.size()), focus);
+    } else {
+        PortSampClearRemoteObjects();
+    }
+
+    if (has_pending_spawn) {
         if (PortSampApplySpawn(spawn.position[0], spawn.position[1], spawn.position[2],
                                spawn.rotation, spawn.skin, spawn.weapons, spawn.ammo)) {
             session.mark_spawn_applied();
@@ -95,6 +143,7 @@ extern "C" void PortMultiplayerFrame() {
     float snapshot[12];
     if (!PortLocalPlayerSnapshot(snapshot)) {
         PortSampClearRemotePeds();
+        PortSampClearRemoteObjects();
         last_remote_count = static_cast<size_t>(-1);
         return;
     }

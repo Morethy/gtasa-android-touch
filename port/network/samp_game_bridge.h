@@ -15,6 +15,21 @@ typedef struct SampRemotePed {
     float armour;
 } SampRemotePed;
 
+typedef struct SampRemoteObject {
+    uint16_t id;
+    int32_t model;
+    float position[3];
+    float rotation[3];
+    float draw_distance;
+    uint8_t no_camera_collision;
+    uint16_t attached_vehicle;
+    uint16_t attached_object;
+    float attach_offset[3];
+    float attach_rotation[3];
+    uint8_t sync_rotation;
+    uint8_t material_count;
+} SampRemoteObject;
+
 enum SampWorldField {
     SAMP_WORLD_POSITION = 1u << 0,
     SAMP_WORLD_HEADING = 1u << 1,
@@ -50,6 +65,9 @@ int PortSampApplySpawn(float x, float y, float z, float heading_degrees, int ski
 int PortSampApplyWorldState(const SampWorldState* state);
 void PortSampUpdateRemotePeds(const SampRemotePed* peds, int count);
 void PortSampClearRemotePeds(void);
+void PortSampUpdateRemoteObjects(const SampRemoteObject* objects, int count,
+                                 const float* focus_position);
+void PortSampClearRemoteObjects(void);
 
 #ifdef __cplusplus
 }

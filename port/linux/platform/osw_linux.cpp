@@ -26,12 +26,14 @@
 #include "Core/ModelIds.h"
 #include "Core/Pools.h"
 #include "ModelInfo/ModelInfo.h"
+#include "Objects/Object.h"
 #include "Peds/copped.h"
 #include "Peds/population.h"
 #endif
 
 #include "../../debug_log.h"
 
+#include <algorithm>
 #include <execinfo.h>
 #include <fcntl.h>
 #include <math.h>
@@ -44,6 +46,7 @@
 #include <time.h>
 #include <unwind.h>
 #include <unistd.h>
+#include <vector>
 
 #include <dlfcn.h>
 #include <ucontext.h>
@@ -2188,6 +2191,66 @@ void RemoveRemotePed(RemotePedSlot &slot)
     slot.skin = 0xFFFF;
 }
 
+const int kMaxRemoteObjects = 280;
+const float kRemoteObjectMaxDistance = 350.0f;
+const float kRemoteObjectPriorityDistance = 60.0f;
+
+struct RemoteObjectSlot
+{
+    uint16_t id;
+    int model;
+    CObject *object;
+    float position[3];
+    float rotation[3];
+};
+
+RemoteObjectSlot remoteObjectSlots[kMaxRemoteObjects];
+
+struct RemoteObjectCandidate
+{
+    const SampRemoteObject *remote;
+    float distance2;
+};
+
+bool RemoteObjectCandidateNearer(const RemoteObjectCandidate &left,
+                                 const RemoteObjectCandidate &right)
+{
+    return left.distance2 < right.distance2;
+}
+
+bool IsRemoteObjectModelUsable(int model)
+{
+    if (model < 0 || model >= NUM_MODEL_INFOS)
+        return false;
+    CBaseModelInfo *modelInfo = CModelInfo::GetModelInfo(model);
+    if (!modelInfo || !modelInfo->HasColModel())
+        return false;
+    const uint8 type = modelInfo->GetModelType();
+    return type == MI_TYPE_ATOMIC || type == MI_TYPE_TIME || type == MI_TYPE_CLUMP ||
+           type == MI_TYPE_LOD;
+}
+
+void RemoveRemoteObject(RemoteObjectSlot &slot)
+{
+    if (slot.object && CPools::GetObjectPool().IsValidPtr(slot.object)) {
+        CWorld::Remove(slot.object);
+        CWorld::RemoveReferencesToDeletedObject(slot.object);
+        delete slot.object;
+    }
+    slot.object = NULL;
+    slot.id = 0xFFFF;
+    slot.model = -1;
+}
+
+void ConfigureRemotePedVoice(CPed *ped)
+{
+    if (!ped)
+        return;
+    ped->m_PedSpeechAudioEntity.Terminate();
+    ped->m_PedSpeechAudioEntity.Initialise(ped);
+    ped->DisablePedSpeech(1);
+}
+
 }  // namespace
 
 extern "C" int PortSampApplySpawn(float x, float y, float z, float heading_degrees, int skin,
@@ -2331,6 +2394,213 @@ extern "C" void PortSampClearRemotePeds(void)
         PortLogInfo("game", "remote peds: cleared %d", removed);
 }
 
+extern "C" void PortSampClearRemoteObjects(void)
+{
+    int removed = 0;
+    for (int index = 0; index < kMaxRemoteObjects; ++index) {
+        if (remoteObjectSlots[index].object) {
+            RemoveRemoteObject(remoteObjectSlots[index]);
+            removed++;
+        }
+    }
+    if (removed)
+        PortLogInfo("game", "remote objects: cleared %d", removed);
+}
+
+extern "C" void PortSampUpdateRemoteObjects(const SampRemoteObject *objects, int count,
+                                            const float *focus_position)
+{
+    static int last_active = -1;
+    static uint32_t last_priority_load = 0;
+    static std::vector<RemoteObjectCandidate> candidates;
+
+    if (gGameState != GS_PLAYING_GAME) {
+        PortSampClearRemoteObjects();
+        last_active = 0;
+        return;
+    }
+
+    for (int index = 0; index < kMaxRemoteObjects; ++index) {
+        if (remoteObjectSlots[index].object &&
+            !CPools::GetObjectPool().IsValidPtr(remoteObjectSlots[index].object)) {
+            PortLogWarn("game", "remote objects: slot %d id=%u object %p went invalid", index,
+                        (unsigned)remoteObjectSlots[index].id,
+                        (void *)remoteObjectSlots[index].object);
+            remoteObjectSlots[index].object = NULL;
+            remoteObjectSlots[index].id = 0xFFFF;
+            remoteObjectSlots[index].model = -1;
+        }
+    }
+
+    CVector focus(0.0f, 0.0f, 0.0f);
+    if (focus_position) {
+        focus = CVector(focus_position[0], focus_position[1], focus_position[2]);
+    } else {
+        CPlayerPed *ped = FindPlayerPed(0);
+        if (ped)
+            focus = ped->GetPosition();
+    }
+
+    candidates.clear();
+    if (objects && count > 0) {
+        const int limit = count > 4096 ? 4096 : count;
+        candidates.reserve((size_t)limit);
+        for (int index = 0; index < limit; ++index) {
+            const SampRemoteObject &incoming = objects[index];
+            if (incoming.id == 0xFFFF || !IsRemoteObjectModelUsable(incoming.model))
+                continue;
+            if (!isfinite(incoming.position[0]) || !isfinite(incoming.position[1]) ||
+                !isfinite(incoming.position[2]))
+                continue;
+            const float dx = incoming.position[0] - focus.x;
+            const float dy = incoming.position[1] - focus.y;
+            const float dz = incoming.position[2] - focus.z;
+            const float distance2 = dx * dx + dy * dy + dz * dz;
+            if (distance2 > kRemoteObjectMaxDistance * kRemoteObjectMaxDistance)
+                continue;
+            RemoteObjectCandidate candidate;
+            candidate.remote = &incoming;
+            candidate.distance2 = distance2;
+            candidates.push_back(candidate);
+        }
+    }
+    std::sort(candidates.begin(), candidates.end(), RemoteObjectCandidateNearer);
+    if ((int)candidates.size() > kMaxRemoteObjects)
+        candidates.resize((size_t)kMaxRemoteObjects);
+
+    std::vector<bool> claimed(candidates.size(), false);
+    int priority_requests = 0;
+
+    for (int slot_index = 0; slot_index < kMaxRemoteObjects; ++slot_index) {
+        RemoteObjectSlot &slot = remoteObjectSlots[slot_index];
+        if (!slot.object)
+            continue;
+
+        size_t match = candidates.size();
+        for (size_t index = 0; index < candidates.size(); ++index) {
+            if (candidates[index].remote->id == slot.id) {
+                match = index;
+                break;
+            }
+        }
+        if (match == candidates.size() || candidates[match].remote->model != slot.model) {
+            RemoveRemoteObject(slot);
+            continue;
+        }
+
+        const SampRemoteObject &incoming = *candidates[match].remote;
+        if (!CStreaming::HasModelLoaded(incoming.model) &&
+            candidates[match].distance2 <=
+                kRemoteObjectPriorityDistance * kRemoteObjectPriorityDistance) {
+            CStreaming::RequestModel(incoming.model, STRFLAG_PRIORITY_LOAD);
+            priority_requests++;
+        }
+        bool moved = false;
+        bool rotated = false;
+        for (int index = 0; index < 3; ++index) {
+            const float delta = incoming.position[index] - slot.position[index];
+            if (delta * delta > 0.0004f)
+                moved = true;
+            if (fabsf(incoming.rotation[index] - slot.rotation[index]) > 0.01f)
+                rotated = true;
+        }
+        if (moved || rotated) {
+            CWorld::Remove(slot.object);
+            if (moved)
+                slot.object->SetPosition(incoming.position[0], incoming.position[1],
+                                         incoming.position[2]);
+            if (rotated)
+                slot.object->SetOrientation(incoming.rotation[0] * 0.017453292519943295f,
+                                            incoming.rotation[1] * 0.017453292519943295f,
+                                            incoming.rotation[2] * 0.017453292519943295f);
+            slot.object->UpdateRwMatrix();
+            slot.object->UpdateRwFrame();
+            CWorld::Add(slot.object);
+        }
+        for (int index = 0; index < 3; ++index) {
+            slot.position[index] = incoming.position[index];
+            slot.rotation[index] = incoming.rotation[index];
+        }
+        claimed[match] = true;
+    }
+
+    int created = 0;
+    int pool_full = 0;
+    for (size_t index = 0; index < candidates.size(); ++index) {
+        if (claimed[index])
+            continue;
+        const SampRemoteObject &incoming = *candidates[index].remote;
+
+        int slot_index = -1;
+        for (int candidate_slot = 0; candidate_slot < kMaxRemoteObjects; ++candidate_slot) {
+            if (!remoteObjectSlots[candidate_slot].object) {
+                slot_index = candidate_slot;
+                break;
+            }
+        }
+        if (slot_index < 0) {
+            pool_full = 1;
+            break;
+        }
+
+        CObject *object = CObject::Create(incoming.model, false);
+        if (!object) {
+            PortLogWarn("game", "remote objects: CObject::Create failed for id=%u model=%d",
+                        (unsigned)incoming.id, (int)incoming.model);
+            pool_full = 1;
+            continue;
+        }
+        object->ObjectCreatedBy = MISSION_OBJECT;
+        object->SetPosition(incoming.position[0], incoming.position[1], incoming.position[2]);
+        object->SetOrientation(incoming.rotation[0] * 0.017453292519943295f,
+                               incoming.rotation[1] * 0.017453292519943295f,
+                               incoming.rotation[2] * 0.017453292519943295f);
+        object->UpdateRwMatrix();
+        object->UpdateRwFrame();
+        CWorld::Add(object);
+
+        RemoteObjectSlot &slot = remoteObjectSlots[slot_index];
+        slot.object = object;
+        slot.id = incoming.id;
+        slot.model = incoming.model;
+        for (int axis = 0; axis < 3; ++axis) {
+            slot.position[axis] = incoming.position[axis];
+            slot.rotation[axis] = incoming.rotation[axis];
+        }
+        created++;
+
+        if (!CStreaming::HasModelLoaded(incoming.model)) {
+            const bool priority =
+                candidates[index].distance2 <=
+                kRemoteObjectPriorityDistance * kRemoteObjectPriorityDistance;
+            CStreaming::RequestModel(incoming.model, priority ? STRFLAG_PRIORITY_LOAD : 0);
+            if (priority)
+                priority_requests++;
+        }
+    }
+
+    if (priority_requests > 0) {
+        const uint32_t now = CTimer::GetTimeInMilliseconds();
+        if (now - last_priority_load >= 250) {
+            last_priority_load = now;
+            PortLogInfo("game", "remote objects: loading %d priority models", priority_requests);
+            CStreaming::LoadAllRequestedModels(true);
+        }
+    }
+
+    int active = 0;
+    for (int index = 0; index < kMaxRemoteObjects; ++index)
+        if (remoteObjectSlots[index].object)
+            active++;
+    if (active != last_active) {
+        last_active = active;
+        PortLogInfo("game", "remote objects: active=%d incoming=%d created=%d pool_full=%d",
+                    active, count, created, pool_full);
+    }
+    if (pool_full && !created)
+        PortLogWarn("game", "remote objects: object pool has no free slot");
+}
+
 extern "C" void PortSampUpdateRemotePeds(const SampRemotePed *peds, int count)
 {
     static int last_active = -1;
@@ -2405,6 +2675,7 @@ extern "C" void PortSampUpdateRemotePeds(const SampRemotePed *peds, int count)
                 ped->SetCharCreatedBy(MISSION_CHAR);
                 ped->m_nHealth = 100.0f;
                 ped->m_nArmour = 0.0f;
+                ConfigureRemotePedVoice(ped);
                 slot.ped = ped;
                 slot.id = incoming.id;
                 slot.skin = (uint16_t)model;
@@ -2420,6 +2691,7 @@ extern "C" void PortSampUpdateRemotePeds(const SampRemotePed *peds, int count)
                                                                               : (int)MODEL_MALE01;
                 if (desired != slot.skin && EnsurePedModelLoaded(desired)) {
                     slot.ped->SetModelIndex((uint32)desired);
+                    ConfigureRemotePedVoice(slot.ped);
                     slot.skin = (uint16_t)desired;
                     slot.ped->m_nHealth = incoming.health > 0.0f ? incoming.health : 100.0f;
                     slot.health = incoming.health;
