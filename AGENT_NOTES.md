@@ -37,18 +37,29 @@ server stayed in class selection while chat worked.
 
 Fixes in `port/network/samp_session.cpp`:
 
-- Ignore invalid RPC 128 class responses (bad skin/position).
-- On RPC 129 `allow=0`, clear spawn/class state and schedule a retry.
-- On a dialog response, clear spawn/class state and schedule a retry.
+- Ignore invalid RPC 128 class responses (bad skin/position), but keep the last
+  known-good class instead of clearing it.
+- On RPC 129 `allow=0`, keep the known class and schedule a spawn retry.
+- On a dialog response, keep the known class, clear only the pending spawn, and
+  schedule a spawn retry.
+- Retry RPC 129 from the tick once a known-good class exists and no dialog is
+  open; this is what was missing after login.
 - Reply to RPC 103 with the official type/address form.
 
 ## Test state
 
 - Probe builds live in `/tmp/opencode/probe/` (not committed):
-  `dialogprobe_map`, `dialogprobe_type4_login`, `dialogprobe_align`.
-- Latest probe run `map.out`: corrected RPC 103 reply; warning still at
-  ~10 s because the probe has no post-login spawn retry.
+  `dialogprobe_map`, `dialogprobe_type4_login`, `dialogprobe_align`,
+  `dialogprobe_keepclass`, `dialogprobe_spawnretry`.
+- `spawnretry.out`: keep-known-class + RPC 129 tick works, but the probe's
+  auto-created account still gets `allow=0` after a dialog, and the warning
+  remains at ~10 s. The probe cannot validate the real `axios` login.
 - Port changes are not yet built/tested on device.
+- The server warns ~5 s after the port's join, before the user's manual login
+  (120077.533 vs login at 120084.872). The official client has saved
+  credentials and spawns at 3.2 s before its 9.5 s dialog. If the retry still
+  misses the warning after the real login, add saved-credential auto-login so
+  the class/spawn completes before the warning.
 
 ## Next
 

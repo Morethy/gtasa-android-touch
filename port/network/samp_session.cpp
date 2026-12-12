@@ -692,7 +692,6 @@ void Session::run(std::string host, uint16_t port, std::string name) {
                 class_allowed = false;
             } else if (!sane) {
                 PortLogWarn("samp", "RPC 128 class response ignored (invalid skin/position)");
-                class_allowed = false;
             } else {
                 class_allowed = true;
                 class_retries = 0;
@@ -739,7 +738,6 @@ void Session::run(std::string host, uint16_t port, std::string name) {
             } else if (read && allow == 0 && !spawned) {
                 PortLogInfo("samp", "RPC 129 spawn not allowed yet; retry after login");
                 spawn_requested = false;
-                class_allowed = false;
                 class_retries = 0;
                 next_class_retry = Clock::now() + std::chrono::milliseconds(500);
             }
@@ -1840,7 +1838,6 @@ void Session::run(std::string host, uint16_t port, std::string name) {
                 }
                 dialog_open = false;
                 class_retries = 0;
-                class_allowed = false;
                 spawn_requested = false;
                 next_class_retry = now + std::chrono::milliseconds(500);
             }
@@ -1854,6 +1851,17 @@ void Session::run(std::string host, uint16_t port, std::string name) {
             ++class_retries;
             PortLogInfo("samp", "RPC 128 RequestClass retry %d/8", class_retries);
             next_class_retry = now + std::chrono::seconds(2);
+        }
+
+        if (init_received && class_allowed && !spawned && !spawn_requested && !dialog_open &&
+            now >= next_class_retry) {
+            if (!send_rpc(129, {}, 0)) {
+                finish("cannot request spawn");
+                return;
+            }
+            PortLogInfo("samp", "RPC 129 RequestSpawn retry");
+            spawn_requested = true;
+            next_class_retry = now + std::chrono::seconds(1);
         }
 
         if (spawned) {
