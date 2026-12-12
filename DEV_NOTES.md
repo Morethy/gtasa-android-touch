@@ -17,9 +17,14 @@ Last updated: 2026-12-12
 ### Build / delivery
 
 - Repo: `/root/gtasa-touch-controls` (GitHub `Morethy/gtasa-android-touch`).
-- Branch: `samp-server-ci`; current HEAD `6a67ad209`.
-- Working tree: `1.1.11`, `versionCode 34`, `PORT_VERSION "1.1.11-touch"` (remote RPC 44 objects plus remote NPC voice silencing on top of 1.1.10); the death-flow fix `bb2c2618a` and optional SA-MP `SAMP` asset loading `10c589fce` are committed on the branch but not built or delivered. No post-1.1.11 version bump has been authorized.
-- Last delivered APK: `/sdcard/GTA-SA-Port-1.1.11-touch.apk`.
+- Branch: `samp-server-ci`; current HEAD `8c098c41f` (`Android: bump to 1.1.12`), pushed to origin.
+- Working tree: `1.1.12`, `versionCode 35`, `PORT_VERSION "1.1.12-touch"` (death-flow fix `bb2c2618a` plus optional SA-MP `SAMP` asset loading `10c589fce`, docs `6a67ad209`/`d635dd657`); built by CI `48918249493` and staged for installation, but not installed or device-tested yet.
+- Latest APK: `/sdcard/Download/GTA-SA-Port-1.1.12-touch.apk` (also downloaded from CI artifact `gtasa-android-apk`).
+  - SHA-256: `abe6dbb256cb792c98b6d652f13b6a5c73c57e4c12f2de7e4efb3eae6af4c0fa`; 12,332,993 bytes.
+  - CI run `48918249493` succeeded in 2m20s; V2 signer `CN=GTA SA Port Touch, O=Morethy, C=US`, certificate SHA-256 `ceef78e52d8532c6be6d0d782af3780978faef6f9119f0aedffea49c45c41587`.
+  - Verified the APK contains `1.1.12-touch`, `libSDL2.so`, `libmain.so`, `libsampnet.so`, `classes.dex`, and the manifest; `libmain.so` contains `SAMP\SAMP.IDE`, `SAMP\SAMP.IMG`, `SAMP\SAMPCOL.IMG`, and `SAMP\SAMP.IPL`.
+  - The extracted user-supplied `SAMP` folder was copied to `/sdcard/GTASA.z2p/SAMP` (50 MB); it remains outside the APK.
+- Last device-delivered APK: `/sdcard/GTA-SA-Port-1.1.11-touch.apk`.
   - SHA-256: `5273a23e2601b7e948af86800a79a920380d9b426ca95d18c6d25421fac69219`
   - CI run `48910876378`; 12,332,989 bytes; V2 signer `CN=GTA SA Port Touch, O=Morethy, C=US`; protocol test `48909549030` passed; local protocol unit test `UNIT_OK`.
   - Verified the APK contains `1.1.11-touch`, `libmain.so`, `libsampnet.so`, and the manifest.
@@ -251,19 +256,19 @@ Last updated: 2026-12-12
   - Log sequence for that run: fallback spawn `2490,-1663,13`; class spawn `1958.33,1343.12,15.36`; server holding state `1437.29,-1069.03,84.70`, interior `10`, `controllable 0`; later recovery to `1439.75,-1042.29,23.83`, interior `0`, `controllable 1`.
   - Once controllable, the local player stands still while sync health drops `100 -> 93 -> 41 -> 0` over ~52 s (police/NPC gunfire). The client keeps sending on-foot sync with `health=0` and `state_valid=1` at the same position; ~11 s later the server sends RPC 61 dialog `id=0`, then the FlyHack kick and packet 32 close.
   - This is a separate defect from RPC 44: the port keeps `state.valid=true` and sends on-foot sync after the ped is dead. The SA-MP client instead treats death as a client state transition and stops sync.
-- Death-flow fix is committed (`bb2c2618a`, `Android: send the SA-MP death notification and stop sync while dead`) but not built or delivered. It stops on-foot sync when `health <= 0`, sends RPC 53 with the last damage weapon reason and `killer=0xFFFF`, and revives the ped on the next server spawn. The engine death camera is still shown; the SP hospital respawn path remains skipped.
-- Optional SA-MP asset loading is committed as `10c589fce` (notes `6a67ad209`) but not built or device-tested: `PortSampAssetsPresent`/`PortSampCollisionPresent` check for user-supplied `SAMP/SAMP.IDE`, `SAMP/SAMP.IMG`, and `SAMP/SAMPCOL.IMG`; loading is gated to multiplayer so singleplayer is unchanged. `LoadCdDirectory`'s image loop now tests the index bound before reading the name, so filling all image slots cannot read past `ms_files`. The host protocol unit test still returns `UNIT_OK`; the game/Android compile was not run locally because the Linux port dependencies are absent, so CI is the first full compile check.
+- Death-flow fix `bb2c2618a` is built into 1.1.12 but not device-tested. It stops on-foot sync when `health <= 0`, sends RPC 53 with the last damage weapon reason and `killer=0xFFFF`, and revives the ped on the next server spawn. The engine death camera is still shown; the SP hospital respawn path remains skipped.
+- Optional SA-MP asset loading `10c589fce` is built into 1.1.12 but not device-tested: `PortSampAssetsPresent`/`PortSampCollisionPresent` check for user-supplied `SAMP/SAMP.IDE`, `SAMP/SAMP.IMG`, and `SAMP/SAMPCOL.IMG`; loading is gated to multiplayer so singleplayer is unchanged. `LoadCdDirectory`'s image loop now tests the index bound before reading the name, so filling all image slots cannot read past `ms_files`. Host protocol unit test returns `UNIT_OK`; Android CI compiled successfully. The Linux port dependencies remain absent locally, so CI is the compile check.
 - The final 1.1.11 build (`48910876378`) may not have been the build tested at 04:37. Compare the fresh log header before treating the screenshots as final-1.1.11 behavior.
-- The device has no `SAMP` folder yet. For a test, copy the extracted `SAMP` directory into `/sdcard/GTASA.z2p/SAMP` and confirm the log shows the SAMP IDE/IPL loading; do not add those files to the APK.
+- The extracted `SAMP` directory is now at `/sdcard/GTASA.z2p/SAMP` (50 MB); do not add those files to the APK. Confirm the fresh log shows the SAMP IDE/IPL loading.
 - `CPopulation::ManageAllPopulation` is not the source of the police officers: it only manages existing population entities/dummies and does not spawn peds. The police/offline-world source is still unresolved; likely server NPCs or server-driven wanted state.
 - A host probe can finish the registration dialog flow up to `Verify Number`, but a new account needs an SMS code. Use the user's verified account to capture post-login RPC 44 payloads.
 - Remote players with special skins still fall back to `MODEL_MALE01`; only the local player's special skin uses slot 0. Extend the special-slot allocator if remote special skins are needed.
 - Invisible CJ is fixed for the tested skins (4 -> 290, then 79); special-skin rendering is still to be visually confirmed.
 - Launcher join test no longer has the 5 s post-join cutoff; it waits up to the caller's 30 s and reports RPC 130 reasons.
 
-### Log capture steps (1.1.11)
+### Log capture steps (1.1.12)
 
-1. Install `/sdcard/GTA-SA-Port-1.1.11-touch.apk` over 1.1.10 (same signing key).
+1. Install `/sdcard/Download/GTA-SA-Port-1.1.12-touch.apk` over 1.1.11 (same signing key).
 2. Clear the old log: `: > /sdcard/GTASA.z2p/port.log` (or delete `port.log` in the game folder).
 3. Optional device-side logcat clear: `adb logcat -c` (if adb is available).
 4. Launch the app, use `TEST SERVER`, then `JOIN SERVER`, and let it crash or show `server closed`.
@@ -272,8 +277,8 @@ Last updated: 2026-12-12
 
 ### Immediate next actions
 
-1. Build and deliver the death-flow fix plus optional SAMP asset loading as 1.1.12 after explicit authorization; bump `PORT_VERSION`, `versionCode`, and `versionName`, run the host `UNIT_OK` test and Android CI, then verify the APK.
-2. On the device, copy the user-supplied `SAMP` folder into `/sdcard/GTASA.z2p/SAMP`, install the new build over 1.1.11, and clear `port.log`. Confirm the header says `1.1.12-touch` (or the chosen version), then check that `SAMP.ide`/`SAMP.ipl` loaded and that models `19624`/`19940` and their collision exist around the holding room.
+1. 1.1.12 is built and staged: CI `48918249493`, commit `8c098c41f`, APK `/sdcard/Download/GTA-SA-Port-1.1.12-touch.apk`, SHA-256 `abe6dbb256cb792c98b6d652f13b6a5c73c57e4c12f2de7e4efb3eae6af4c0fa`. Host protocol test `UNIT_OK`.
+2. Install 1.1.12 over 1.1.11 and clear `port.log`; the user-supplied `SAMP` folder is already at `/sdcard/GTASA.z2p/SAMP`. Confirm the header says `1.1.12-touch`, then check that `SAMP.ide`/`SAMP.ipl` loaded and that models `19624`/`19940` and their collision exist around the holding room.
 3. Reproduce a police/NPC death and check the log for `tx rpc id=53`, no on-foot sync after health reaches 0, and no `FlyHack` kick; then check server respawn revives the ped and restores the camera.
 4. Capture a fresh final-1.1.11-or-newer log to resolve the stale-header question; do not treat the 04:37 run as final-1.1.11 evidence unless the header matches.
 5. Check the `RPC 44 object ...` and `remote objects: active=...` lines: the holding-room objects should exist and stream in around `1437,-1069`; check whether collisions/floor are present after SAMPCOL loads.
