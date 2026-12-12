@@ -82,6 +82,7 @@
 #include "Control/cheat.h"
 #include "Control/conversations.h"
 #include "Control/entryexits.h"
+#include "Control/gamelogic.h"
 #include "Core/Clock.h"
 #include "Renderer/weather.h"
 #include "Control/replay.h"
@@ -2050,6 +2051,28 @@ extern "C" int PortLocalPlayerSnapshot(float *out)
     return 1;
 }
 
+extern "C" int PortLocalPlayerIsDead(void)
+{
+    if (gGameState != GS_PLAYING_GAME)
+        return 0;
+    CPlayerPed *ped = FindPlayerPed(0);
+    if (!ped)
+        return 0;
+    if (ped->GetHealth() <= 0.0f)
+        return 1;
+    const int32 state = ped->GetPedState();
+    return state == PED_DIE || state == PED_DEAD ? 1 : 0;
+}
+
+extern "C" unsigned PortLocalPlayerDeathReason(void)
+{
+    CPlayerPed *ped = FindPlayerPed(0);
+    if (!ped)
+        return 255;
+    const int32 reason = ped->LastDamagedWeaponType;
+    return reason >= 0 && reason <= 255 ? static_cast<unsigned>(reason) : 255u;
+}
+
 namespace {
 
 const int kMaxRemotePeds = 64;
@@ -2272,6 +2295,23 @@ extern "C" int PortSampApplySpawn(float x, float y, float z, float heading_degre
         PortLogWarn("game", "apply spawn ignored: no local ped");
         return 0;
     }
+    // open.mp sends 0,0,0 when the server has no class; keep the fallback spawn, but
+    // mark the spawn handled so on-foot sync still starts.
+    const bool server_has_class = x * x + y * y >= 1.0f && z >= -100.0f && z <= 1000.0f;
+
+    if (server_has_class) {
+        const bool was_dead = ped->GetHealth() <= 0.0f || ped->GetPedState() == PED_DIE ||
+                              ped->GetPedState() == PED_DEAD ||
+                              CWorld::Players[0].PlayerState == CPlayerInfo::PLAYERSTATE_HASDIED;
+        if (was_dead) {
+            PortLogInfo("game", "apply spawn: reviving dead player");
+            CGameLogic::RestorePlayerStuffDuringResurrection(ped, CVector(x, y, z), heading_degrees);
+            CWorld::Players[0].PlayerState = CPlayerInfo::PLAYERSTATE_PLAYING;
+            CGameLogic::GameState = CGameLogic::GAMESTATE_PLAYING;
+            CPad::GetPad(0)->DisablePlayerControls = 0;
+        }
+    }
+
     ApplyLocalSkin(ped, skin);
     if (weapons && ammo) {
         ped->ClearWeapons();
@@ -2282,9 +2322,8 @@ extern "C" int PortSampApplySpawn(float x, float y, float z, float heading_degre
             }
         }
     }
-    // open.mp sends 0,0,0 when the server has no class; keep the fallback spawn, but
-    // mark the spawn handled so on-foot sync still starts.
-    if (x * x + y * y < 1.0f || z < -100.0f || z > 1000.0f) {
+
+    if (!server_has_class) {
         PortLogInfo("game", "apply spawn: server has no class, keeping fallback spawn");
         return 1;
     }

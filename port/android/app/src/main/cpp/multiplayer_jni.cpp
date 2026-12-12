@@ -26,6 +26,8 @@ std::string from_java(JNIEnv* env, jstring value) {
 }  // namespace
 
 extern "C" int PortLocalPlayerSnapshot(float* out);
+extern "C" int PortLocalPlayerIsDead(void);
+extern "C" unsigned PortLocalPlayerDeathReason(void);
 
 extern "C" void PortMultiplayerFrame() {
     static bool was_active;
@@ -181,7 +183,15 @@ extern "C" void PortMultiplayerFrame() {
         state.rotation[index] = snapshot[index + 6];
     state.health = snapshot[10];
     state.armour = snapshot[11];
-    state.valid = true;
+    if (PortLocalPlayerIsDead()) {
+        state.valid = false;
+        unsigned reason = PortLocalPlayerDeathReason();
+        if (reason > 255)
+            reason = 255;
+        session.notify_death(static_cast<uint8_t>(reason), 0xFFFF);
+    } else {
+        state.valid = true;
+    }
     session.set_player_state(state);
 }
 

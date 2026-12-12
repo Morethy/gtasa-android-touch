@@ -120,6 +120,7 @@ public:
     std::string poll_events();
     void send_chat(const std::string& message);
     void set_player_state(const PlayerState& state);
+    void notify_death(uint8_t reason, uint16_t killer);
     bool pending_spawn_info(SpawnInfo& spawn) const;
     bool pending_dialog(Dialog& dialog, uint32_t& generation) const;
     void submit_dialog_response(int id, int response, int list_item, const std::string& text);
@@ -153,6 +154,10 @@ private:
     int money_ = 0;
     int wanted_ = 0;
     bool spawn_pending_ = false;
+    bool death_pending_ = false;
+    bool death_notified_ = false;
+    uint8_t death_reason_ = 255;
+    uint16_t death_killer_ = 0xFFFF;
     std::atomic<bool> spawn_applied_{false};
     uint64_t spawn_applied_at_ms_ = 0;
     std::map<uint16_t, RemotePlayer> remote_players_;

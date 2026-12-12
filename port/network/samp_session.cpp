@@ -228,6 +228,10 @@ bool Session::start(const std::string& host, uint16_t port, const std::string& n
         wanted_ = 0;
         spawn_pending_ = false;
         spawn_applied_ = false;
+        death_pending_ = false;
+        death_notified_ = false;
+        death_reason_ = 255;
+        death_killer_ = 0xFFFF;
         remote_players_.clear();
         remote_objects_.clear();
     }
@@ -293,6 +297,21 @@ void Session::send_chat(const std::string& message) {
 void Session::set_player_state(const PlayerState& state) {
     std::lock_guard<std::mutex> lock(mutex_);
     player_ = state;
+    if (state.valid && state.health > 0.0f) {
+        death_pending_ = false;
+        death_notified_ = false;
+    }
+}
+
+void Session::notify_death(uint8_t reason, uint16_t killer) {
+    std::lock_guard<std::mutex> lock(mutex_);
+    if (death_notified_ || death_pending_)
+        return;
+    death_pending_ = true;
+    death_reason_ = reason;
+    death_killer_ = killer;
+    PortLogInfo("samp", "death notification queued reason=%u killer=%u", (unsigned)reason,
+                (unsigned)killer);
 }
 
 bool Session::pending_spawn_info(SpawnInfo& spawn) const {
@@ -348,6 +367,8 @@ bool Session::queue_spawn_locked(const SpawnInfo& spawn) {
     spawn_info_ = spawn;
     spawn_pending_ = true;
     spawn_applied_ = false;
+    death_pending_ = false;
+    death_notified_ = false;
     return true;
 }
 
@@ -412,6 +433,7 @@ void Session::run(std::string host, uint16_t port, std::string name) {
             std::lock_guard<std::mutex> lock(mutex_);
             spawn_pending_ = false;
             spawn_applied_ = false;
+            death_pending_ = false;
             remote_players_.clear();
             remote_objects_.clear();
         }
@@ -1416,6 +1438,38 @@ void Session::run(std::string host, uint16_t port, std::string name) {
             ++class_retries;
             PortLogInfo("samp", "RPC 128 RequestClass retry %d/8", class_retries);
             next_class_retry = now + std::chrono::seconds(2);
+        }
+
+        if (spawned) {
+            bool send_death = false;
+            uint8_t death_reason = 255;
+            uint16_t death_killer = 0xFFFF;
+            {
+                std::lock_guard<std::mutex> lock(mutex_);
+                if (death_pending_) {
+                    send_death = true;
+                    death_reason = death_reason_;
+                    death_killer = death_killer_;
+                }
+            }
+            if (send_death) {
+                const std::vector<uint8_t> body{
+                    death_reason,
+                    static_cast<uint8_t>(death_killer & 0xFF),
+                    static_cast<uint8_t>(death_killer >> 8),
+                };
+                if (!send_rpc(53, body, 24)) {
+                    finish("cannot send player death");
+                    return;
+                }
+                {
+                    std::lock_guard<std::mutex> lock(mutex_);
+                    death_pending_ = false;
+                    death_notified_ = true;
+                }
+                PortLogInfo("samp", "death notification sent reason=%u killer=%u",
+                            (unsigned)death_reason, (unsigned)death_killer);
+            }
         }
 
         if (spawned && spawn_applied_.load() &&
