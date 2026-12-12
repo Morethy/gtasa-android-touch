@@ -2438,9 +2438,9 @@ extern "C" int PortSampApplyWorldState(const SampWorldState *state)
     if (!ped)
         return 0;
 
-    PortLogInfo("game", "world state: fields=0x%x pos=%.2f %.2f %.2f skin=%d interior=%d",
+    PortLogInfo("game", "world state: fields=0x%x pos=%.2f %.2f %.2f skin=%d interior=%d controllable=%d",
                 (unsigned)state->fields, state->position[0], state->position[1], state->position[2],
-                state->skin, state->interior);
+                state->skin, state->interior, state->controllable);
 
     if (state->fields & SAMP_WORLD_SKIN)
         ApplyLocalSkin(ped, state->skin);

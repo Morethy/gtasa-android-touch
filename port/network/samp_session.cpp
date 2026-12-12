@@ -512,6 +512,7 @@ void Session::run(std::string host, uint16_t port, std::string name) {
     bool spawned = false;
     bool dialog_open = false;
     bool login_noted = false;
+    Clock::time_point login_note_time;
     int class_retries = 0;
     uint16_t player_id = 0xFFFF;
     uint32_t token = 0;
@@ -1332,8 +1333,9 @@ void Session::run(std::string host, uint16_t port, std::string name) {
                 const std::string message = sanitize(text);
                 if (!login_noted && message.find("automatically logged in") != std::string::npos) {
                     login_noted = true;
+                    login_note_time = Clock::now();
                     PortLogInfo("samp",
-                                "auto-login note received; spawn notification waits for class + 190 ms");
+                                "auto-login note received; spawn notification waits for local spawn");
                 }
                 push_event("system:" + message);
             } else {
@@ -1917,14 +1919,26 @@ void Session::run(std::string host, uint16_t port, std::string name) {
 
         if (init_received && class_allowed && !spawned && !dialog_open) {
             const bool class_settled = now - class_time >= std::chrono::milliseconds(190);
-            if (!spawn_requested && class_settled && login_noted) {
+            const bool spawn_settled = spawn_applied_.load();
+            const bool login_settled = login_noted &&
+                now - login_note_time >= std::chrono::milliseconds(186);
+            if (!spawn_requested && class_settled && login_settled && spawn_settled) {
                 if (!send_rpc(52, {}, 0)) {
                     finish("cannot request spawn");
                     return;
                 }
                 spawn_requested = true;
-                PortLogInfo("samp", "RPC 52 spawn notification sent (after auto-login, %.0f ms after class)",
-                            std::chrono::duration<double, std::milli>(now - class_time).count());
+                PortLogInfo("samp",
+                            "RPC 52 spawn notification sent (after login + local spawn, "
+                            "%.0f ms after class, %.0f ms after note)",
+                            std::chrono::duration<double, std::milli>(now - class_time).count(),
+                            std::chrono::duration<double, std::milli>(now - login_note_time).count());
+            } else if (!spawn_requested && login_noted && !spawn_settled) {
+                static bool logged_wait = false;
+                if (!logged_wait) {
+                    logged_wait = true;
+                    PortLogInfo("samp", "RPC 52 waiting for local spawn apply");
+                }
             }
         }
 

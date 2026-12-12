@@ -734,6 +734,11 @@ RpSkin *RpSkinCreate(RwUInt32 numVertices, RwUInt32 numBones, RwMatrixWeights *v
 
 RpSkin *RpSkinDestroy(RpSkin *skin)
 {
+#if defined(GTA_PORT)
+    if (_rpSkinGlobals.freeList == NULL)
+        return NULL;
+#endif
+
     if (skin->unaligned)
         RwFree(skin->unaligned);
 
