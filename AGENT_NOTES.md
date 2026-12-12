@@ -226,3 +226,13 @@ account/stats load, class response outcome 1 and RPC 129 allow=2, then spawn.
   never allowed the spawn. 1.1.20 sends RPC 52 after the class response and
   keeps the RPC 129 allow=2 path for the second RPC 52.
 1.1.20 built by workflow run 48983759783; APK `/sdcard/GTA-SA-Port-1.1.20-touch.apk`, sha256 `039e1da216bd3ea5ea964d986b43daee45ea378fcefc20d8def843906216294b`.
+
+## 1.1.20 test log (2026-12-12 17:50)
+
+The 1.1.20 session still joined as `name=axios`, so the server auto-logged
+into the new `axios` account again (`Note> Account...` followed by
+`First login into the server.`) and used the new-player skin 170/default
+spawn. The join name in the log must become `Axios`. The RPC 103 replies now
+switch from `0x3824f064` to `0x382504b2` and the unsupported-version warning
+is gone; the 32-bit class request and RPC 52 spawn path are active. The
+remaining mismatch is only the port nickname.
