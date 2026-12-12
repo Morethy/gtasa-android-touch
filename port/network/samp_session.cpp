@@ -511,13 +511,18 @@ void Session::run(std::string host, uint16_t port, std::string name) {
     bool spawn_requested = false;
     bool spawned = false;
     bool dialog_open = false;
+    bool login_noted = false;
     int class_retries = 0;
+    int spawn_notifications = 0;
     uint16_t player_id = 0xFFFF;
     uint32_t token = 0;
     Clock::time_point last_open = Clock::now();
     Clock::time_point accept_time;
     Clock::time_point join_time;
     Clock::time_point last_sync;
+    Clock::time_point class_time;
+    Clock::time_point login_noted_at;
+    Clock::time_point spawn_notified_at;
     Clock::time_point next_class_retry = Clock::now() + std::chrono::seconds(2);
     uint64_t last_remote_purge = 0;
     uint64_t tx_raw_count = 0;
@@ -701,6 +706,7 @@ void Session::run(std::string host, uint16_t port, std::string name) {
             } else {
                 class_allowed = true;
                 class_retries = 0;
+                class_time = Clock::now();
                 SpawnInfo spawn;
                 spawn.skin = static_cast<int>(skin);
                 for (int index = 0; index < 3; ++index) {
@@ -721,12 +727,6 @@ void Session::run(std::string host, uint16_t port, std::string name) {
                 PortLogInfo("samp", "spawn pending: skin=%d pos=%.2f %.2f %.2f rot=%.2f",
                             spawn.skin, spawn.position[0], spawn.position[1], spawn.position[2],
                             spawn.rotation);
-                if (class_sent && !spawn_requested) {
-                    if (!send_rpc(52, {}, 0))
-                        return false;
-                    PortLogInfo("samp", "RPC 52 spawn notification sent (R4 auto-login flow)");
-                    spawn_requested = true;
-                }
             }
             next_class_retry = Clock::now() + std::chrono::seconds(1);
         } else if (rpc_id == 129) {
@@ -1314,7 +1314,13 @@ void Session::run(std::string host, uint16_t port, std::string name) {
             std::vector<uint8_t> text;
             if (reader.read_u32(colour) && reader.read_u32(length) && length <= 255 &&
                 reader.read_bytes(length, text)) {
-                push_event("system:" + sanitize(text));
+                const std::string message = sanitize(text);
+                if (!login_noted && message.find("automatically logged in") != std::string::npos) {
+                    login_noted = true;
+                    login_noted_at = Clock::now();
+                    PortLogInfo("samp", "auto-login note received; delaying spawn notification");
+                }
+                push_event("system:" + message);
             } else {
                 PortLogWarn("samp", "RPC 93 client message could not be parsed");
             }
@@ -1887,15 +1893,33 @@ void Session::run(std::string host, uint16_t port, std::string name) {
             next_class_retry = now + std::chrono::seconds(2);
         }
 
-        if (init_received && class_allowed && !spawned && !spawn_requested && !dialog_open &&
-            now >= next_class_retry) {
-            if (!send_rpc(129, {}, 0)) {
-                finish("cannot request spawn");
-                return;
+        if (init_received && class_allowed && !spawned && !dialog_open) {
+            const bool class_settled = now - class_time >= std::chrono::milliseconds(200);
+            const bool login_ready =
+                login_noted && now - login_noted_at >= std::chrono::milliseconds(200);
+            const bool fallback_ready =
+                !login_noted && now - class_time >= std::chrono::seconds(1);
+            if (!spawn_requested && class_settled && (login_ready || fallback_ready)) {
+                if (!send_rpc(52, {}, 0)) {
+                    finish("cannot request spawn");
+                    return;
+                }
+                spawn_requested = true;
+                spawn_notified_at = now;
+                ++spawn_notifications;
+                PortLogInfo("samp", "RPC 52 spawn notification sent (%s, %.0f ms after class)",
+                            login_noted ? "after auto-login" : "login note not seen",
+                            std::chrono::duration<double, std::milli>(now - class_time).count());
+            } else if (spawn_requested && spawn_notifications < 2 &&
+                       now - spawn_notified_at >= std::chrono::milliseconds(1500)) {
+                if (!send_rpc(52, {}, 0)) {
+                    finish("cannot request spawn");
+                    return;
+                }
+                spawn_notified_at = now;
+                ++spawn_notifications;
+                PortLogInfo("samp", "RPC 52 spawn notification retry %d", spawn_notifications);
             }
-            PortLogInfo("samp", "RPC 129 RequestSpawn retry");
-            spawn_requested = true;
-            next_class_retry = now + std::chrono::seconds(1);
         }
 
         if (spawned) {

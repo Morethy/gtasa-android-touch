@@ -236,3 +236,22 @@ spawn. The join name in the log must become `Axios`. The RPC 103 replies now
 switch from `0x3824f064` to `0x382504b2` and the unsupported-version warning
 is gone; the 32-bit class request and RPC 52 spawn path are active. The
 remaining mismatch is only the port nickname.
+
+## 1.1.21: send RPC 52 only after the auto-login note
+
+The latest 1.1.20 `Axios` session finally used the capital name, but the
+spawn notification still went out at 140117.166, 66 ms before the server's
+`Note> Account has been automatically logged in.` at 140117.232. The server
+ignored that pre-login RPC 52: there was no RPC 129 `allow=2`, no welcome or
+account-unlock messages, no server-side spawn, and the website still showed
+the account offline. The official 16:57 capture sends RPC 52 at 094.781,
+186 ms after the auto-login note at 094.595 (193 ms after the class response
+at 094.588); the server then sends RPC 129 `allow=2` at 095.349, and the
+official sends its second RPC 52 at 095.393.
+
+1.1.21 waits for the auto-login note (fallback: 1 s after the class response),
+requires 200 ms after the class response and after the note, then sends
+RPC 52. If the server still has not allowed the spawn, it retries RPC 52 once
+after 1.5 s. The incoming RPC 129 `allow != 0` path still sends the second
+RPC 52 and marks the player spawned, which starts position sync. This should
+move the account from "auto-login note only" to a real server spawn.
