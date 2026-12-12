@@ -32,7 +32,7 @@ class CWeaponModelInfo;
 #define NUM_MODEL_INFOS 20000
 
 // the model info stores' sizes (ModelInfo.cpp). Real names unknown: Android has the literals
-#define NUM_ATOMIC_MODEL_INFOS 14000  // real name unknown
+#define NUM_ATOMIC_MODEL_INFOS 16000  // real name unknown
 #define NUM_DAMAGE_ATOMIC_MODEL_INFOS 70  // real name unknown
 #define NUM_LOD_ATOMIC_MODEL_INFOS 1  // real name unknown
 #define NUM_TIME_MODEL_INFOS 169  // real name unknown
@@ -40,7 +40,7 @@ class CWeaponModelInfo;
 #define NUM_WEAPON_MODEL_INFOS 51  // real name unknown
 #define NUM_CLUMP_MODEL_INFOS 92  // real name unknown
 #define NUM_VEHICLE_MODEL_INFOS 212  // real name unknown
-#define NUM_PED_MODEL_INFOS 278  // real name unknown
+#define NUM_PED_MODEL_INFOS 300  // real name unknown
 #define NUM_2DEFFECTS 100  // real name unknown: the 2d effects the models' own effects come from (ms_2dEffectStore)
 
 // Initialise's LOD distance for the car parts and body parts above. Real name unknown: Android has the literal

@@ -78,6 +78,10 @@ typedef struct
 
 void MatchAllModelStrings();
 
+#if defined(PLATFORM_LINUX)
+extern "C" int PortSampAssetsPresent(void);
+#endif
+
 const char *GetFilename(const char *pPath)
 {
     const char *pLastSlash = strrchr(pPath, '\\');
@@ -2333,10 +2337,8 @@ void CStreaming::LoadCdDirectory()
         LoadCdDirectory(ms_files[modImage].m_name, modImage);
 #endif
 
-    // original bug: the name is read before the bound is tested, so with all eight images in use it reads past
-    // ms_files
     i = 0;
-    while (ms_files[i].m_name[0] != '\0' && i < NUM_STREAMING_FILES)
+    while (i < NUM_STREAMING_FILES && ms_files[i].m_name[0] != '\0')
     {
         if (ms_files[i].m_bRegister
 #if defined(PLATFORM_LINUX)
@@ -2978,6 +2980,13 @@ void CFileLoader::LoadLevel(const char *pDatFilename)
                 CObjectData::Initialise("DATA\\OBJECT.DAT", false);
                 LoadingScreenLoadingFile("Setup vehicle info data");
                 CVehicleModelInfo::SetupCommonData();
+#if defined(PLATFORM_LINUX)
+                if (PortSampAssetsPresent())
+                {
+                    LoadingScreenLoadingFile("SAMP\\SAMP.IDE");
+                    LoadObjectTypes("SAMP\\SAMP.IDE");
+                }
+#endif
                 LoadingScreenLoadingFile("Streaming Init");
                 CStreaming::Init();
                 CLoadingScreen::NewChunkLoaded();
@@ -3009,6 +3018,13 @@ void CFileLoader::LoadLevel(const char *pDatFilename)
 
     if (startedLoadingIPLs)
     {
+#if defined(PLATFORM_LINUX)
+        if (PortSampAssetsPresent())
+        {
+            LoadingScreenLoadingFile("SAMP\\SAMP.IPL");
+            LoadScene("SAMP\\SAMP.IPL");
+        }
+#endif
         CIplStore::LoadAllRemainingIpls();
         CColStore::BoundingBoxesPostProcess();
         CTrain::InitTrains();

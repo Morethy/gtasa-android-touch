@@ -184,6 +184,8 @@ static int32 gGtaIntImageIndex;  // not in Android's
 #if defined(PLATFORM_LINUX)
 // the player's modloader folder (platform/modloader.cpp): the image of its loose models, or -1
 extern "C" const char *PortModLoaderImageName();
+extern "C" int PortSampAssetsPresent(void);
+extern "C" int PortSampCollisionPresent(void);
 static int32 gModLoaderImageIndex = -1;
 #endif
 static CLink<CEntity *> *pCurrentRenderLink;
@@ -300,6 +302,10 @@ void CStreaming::InitImageList()
     gModLoaderImageIndex = -1;
     if (const char *modImage = PortModLoaderImageName())
         gModLoaderImageIndex = AddImageToList(modImage, true);
+    if (PortSampAssetsPresent())
+        AddImageToList("SAMP\\SAMP.IMG", true);
+    if (PortSampCollisionPresent())
+        AddImageToList("SAMP\\SAMPCOL.IMG", true);
 #endif
 }
 

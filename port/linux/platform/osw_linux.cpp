@@ -1907,6 +1907,21 @@ extern "C" int PortMultiplayerMode(void)
     return value && value[0] && strcmp(value, "0") != 0;
 }
 
+extern "C" int PortSampAssetsPresent(void)
+{
+    if (!PortMultiplayerMode())
+        return 0;
+    return access(ResolvePath("SAMP\\SAMP.IDE").c_str(), R_OK) == 0 &&
+           access(ResolvePath("SAMP\\SAMP.IMG").c_str(), R_OK) == 0;
+}
+
+extern "C" int PortSampCollisionPresent(void)
+{
+    if (!PortMultiplayerMode())
+        return 0;
+    return access(ResolvePath("SAMP\\SAMPCOL.IMG").c_str(), R_OK) == 0;
+}
+
 static long long PortMilliseconds()
 {
     struct timespec now;
