@@ -351,8 +351,9 @@ public class GameActivity extends SDLActivity {
             return;
         lastDialogGeneration = generation;
         if (dialogView != null) {
-            mLayout.removeView(dialogView);
+            SampDialogView old = dialogView;
             dialogView = null;
+            old.dismiss();
         }
         final int id;
         final int style;

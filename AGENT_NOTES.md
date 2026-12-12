@@ -90,3 +90,20 @@ official `0.3.7-R2`.
 python3 /tmp/opencode/pcap_ag.py /sdcard/Download/PCAPdroid/PCAPdroid_12_Dec_12_55_44.pcap
 rg -n 'RPC 103|RPC 128|RPC 129|WARNING|spawn' /sdcard/GTASA.z2p/port.log | tail -80
 ```
+
+## Kick after login (2026-12-12, 1.1.16)
+
+Latest session (129171, join version R2): the dialog 65535 was shown at
+129171.973, class/login dialogs replaced it, and it was never answered. The
+login dialog response was now correct (`id=2 response=0 text=11`) at
+129184.250, but the server sent "You have been kicked." 0.38 s later at
+129184.634. In the earlier 127951 session the user did answer dialog 65535
+with response 1 and was not kicked. The official capture answers dialog
+65535 with response 1 at 1.045 s.
+
+`pollMultiplayerDialog` used to remove the current dialog without sending a
+response when a new one arrived, so dialog 65535 was silently dropped. It now
+calls `dismiss()` (response 1, the official answer) before replacing it. This
+also means an unanswered dialog no longer leaves the server waiting.
+
+App version 1.1.17 (versionCode 40); join remains `0.3.7-R2`.
