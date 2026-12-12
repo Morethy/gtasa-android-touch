@@ -332,3 +332,47 @@ Build: commit `c96c6eed7`, CI run `48992995909`, APK
 `GTA-SA-Port-1.1.23-touch.apk` sha256
 `55af6050cb8b51d0076259c9ee34e75da0d6e003f9cb3b00dc0d0009ba92a316`,
 copied to `/sdcard/GTA-SA-Port-1.1.23-touch.apk`.
+
+1.1.23 on-device (session 144963) finally got both RPC 103 checks with the
+correct type-72 replies, the second check at 144968.897, and the class
+response at 144969.003. The server then sent RPC 68 spawn info, class skin
+170 at 1451.58 -1065.88 213.38, and the auto-login note at 144971.975.
+RPC 52 went out in the same tick as the note (144971.975), 16 ms before the
+game logged "spawn marked applied" at 144971.991. The note came 2.97 s after
+the class response, not the official 7 ms, and the server sent RPC 15
+`controllable 0` at 144972.038. That is why the world is visible but static:
+the server disables controls until the gamemode login completes, while chat
+still works. No welcome, locked message, or `allow=2` followed.
+
+The user's report of a freeze is that server-side controllable=0, not a
+client hang: the game loop kept 60 fps. The log also has a real SIGSEGV only
+when the app is being torn down: `SkinGeometryDestructor` ->
+`_rwFreeListFreeReal`, with `_rpSkinGlobals.freeList == NULL`, after
+"Shutdown pool started/done" (frame 2266). New game processes start after it
+at 145005.930 and 145029.120; a reconnect at 145006 was denied `bad name`,
+so rapid reconnects can race the old session's name release.
+
+## 1.1.24: send RPC 52 after the local spawn, guard skin teardown
+
+1.1.24 keeps everything from 1.1.23 and changes the last login timing
+difference:
+
+- the first RPC 52 is no longer sent in the same tick as the auto-login
+  note; it waits for `spawn_applied_` and for 186 ms after the note, so the
+  local game has actually applied RPC 68/class spawn before the server gets
+  the spawn request. Official sent RPC 52 193 ms after class and 186 ms
+  after its note; the port previously sent it 16 ms before its own spawn
+  apply.
+- the world-state log now prints the RPC 15 controllable flag, so the next
+  log shows whether a static world is the server disabling controls.
+- `RpSkinDestroy` has a GTA_PORT-only guard for the teardown crash when the
+  skin plugin's free list is already gone. Non-port matching builds are
+  unchanged.
+
+App version 1.1.24 (versionCode 47), `PORT_VERSION "1.1.24-touch"`.
+Host unit test: `UNIT_OK`.
+
+Build: commit `74f39d13d`, CI run `48996640294`, APK
+`GTA-SA-Port-1.1.24-touch.apk` sha256
+`9f0075af2a3e9d881bfdeb48f698f6c89f3939082f081057b9ec44e9383fddae`,
+copied to `/sdcard/GTA-SA-Port-1.1.24-touch.apk`.
