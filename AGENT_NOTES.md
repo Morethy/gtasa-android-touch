@@ -204,3 +204,4 @@ session-locked.
 
 Next: build/test 1.1.19 on-device; confirm no warning, no login dialog,
 account/stats load, class response outcome 1 and RPC 129 allow=2, then spawn.
+1.1.19 built by workflow run 48981503893; APK `/sdcard/GTA-SA-Port-1.1.19-touch.apk`, sha256 `9b2ec57c1deff800ca004f08398dbab1ad46eafaea7d56e42c94a633ab5c4023`.
