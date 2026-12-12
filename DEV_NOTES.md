@@ -17,8 +17,8 @@ Last updated: 2026-12-12
 ### Build / delivery
 
 - Repo: `/root/gtasa-touch-controls` (GitHub `Morethy/gtasa-android-touch`).
-- Branch: `samp-server-ci`.
-- Working tree: `1.1.11`, `versionCode 34`, `PORT_VERSION "1.1.11-touch"` (remote RPC 44 objects plus remote NPC voice silencing on top of 1.1.10); the death-flow fix `bb2c2618a` and optional SA-MP `SAMP` asset loading are committed on the branch but not built or delivered. No post-1.1.11 version bump has been authorized.
+- Branch: `samp-server-ci`; current HEAD `6a67ad209`.
+- Working tree: `1.1.11`, `versionCode 34`, `PORT_VERSION "1.1.11-touch"` (remote RPC 44 objects plus remote NPC voice silencing on top of 1.1.10); the death-flow fix `bb2c2618a` and optional SA-MP `SAMP` asset loading `10c589fce` are committed on the branch but not built or delivered. No post-1.1.11 version bump has been authorized.
 - Last delivered APK: `/sdcard/GTA-SA-Port-1.1.11-touch.apk`.
   - SHA-256: `5273a23e2601b7e948af86800a79a920380d9b426ca95d18c6d25421fac69219`
   - CI run `48910876378`; 12,332,989 bytes; V2 signer `CN=GTA SA Port Touch, O=Morethy, C=US`; protocol test `48909549030` passed; local protocol unit test `UNIT_OK`.
@@ -252,7 +252,7 @@ Last updated: 2026-12-12
   - Once controllable, the local player stands still while sync health drops `100 -> 93 -> 41 -> 0` over ~52 s (police/NPC gunfire). The client keeps sending on-foot sync with `health=0` and `state_valid=1` at the same position; ~11 s later the server sends RPC 61 dialog `id=0`, then the FlyHack kick and packet 32 close.
   - This is a separate defect from RPC 44: the port keeps `state.valid=true` and sends on-foot sync after the ped is dead. The SA-MP client instead treats death as a client state transition and stops sync.
 - Death-flow fix is committed (`bb2c2618a`, `Android: send the SA-MP death notification and stop sync while dead`) but not built or delivered. It stops on-foot sync when `health <= 0`, sends RPC 53 with the last damage weapon reason and `killer=0xFFFF`, and revives the ped on the next server spawn. The engine death camera is still shown; the SP hospital respawn path remains skipped.
-- Optional SA-MP asset loading is implemented but not built or device-tested: `PortSampAssetsPresent`/`PortSampCollisionPresent` check for user-supplied `SAMP/SAMP.IDE`, `SAMP/SAMP.IMG`, and `SAMP/SAMPCOL.IMG`; loading is gated to multiplayer so singleplayer is unchanged. `LoadCdDirectory`'s image loop now tests the index bound before reading the name, so filling all image slots cannot read past `ms_files`.
+- Optional SA-MP asset loading is committed as `10c589fce` (notes `6a67ad209`) but not built or device-tested: `PortSampAssetsPresent`/`PortSampCollisionPresent` check for user-supplied `SAMP/SAMP.IDE`, `SAMP/SAMP.IMG`, and `SAMP/SAMPCOL.IMG`; loading is gated to multiplayer so singleplayer is unchanged. `LoadCdDirectory`'s image loop now tests the index bound before reading the name, so filling all image slots cannot read past `ms_files`. The host protocol unit test still returns `UNIT_OK`; the game/Android compile was not run locally because the Linux port dependencies are absent, so CI is the first full compile check.
 - The final 1.1.11 build (`48910876378`) may not have been the build tested at 04:37. Compare the fresh log header before treating the screenshots as final-1.1.11 behavior.
 - The device has no `SAMP` folder yet. For a test, copy the extracted `SAMP` directory into `/sdcard/GTASA.z2p/SAMP` and confirm the log shows the SAMP IDE/IPL loading; do not add those files to the APK.
 - `CPopulation::ManageAllPopulation` is not the source of the police officers: it only manages existing population entities/dummies and does not spawn peds. The police/offline-world source is still unresolved; likely server NPCs or server-driven wanted state.
