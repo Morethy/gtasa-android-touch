@@ -116,11 +116,43 @@ The first official RPC 62 is `id=65535 response=1`. So the server's successful
 login action is response 1; the 1.1.16 swap made the positive button send 0
 and the server kicked right after the login response (129953/130012 sessions).
 
-The earlier 1.1.15-era session 105628 shows response 1 with the password was
-accepted: the server sent RPC 68 spawn info and "First login into the server.".
+The earlier 1.1.15-era session 105628 sent response 1 with the password; the
+server sent RPC 68 spawn info afterward, but that is not proof of login (the
+port and official both receive RPC 68; see the 2026-12-12 official decode).
 Restored `SampDialogView` to button2 -> 0, positive/button1 -> 1, keeping the
 always-copy-text fix. The empty 65535 dialog is now auto-answered with response
 1 in `samp_session.cpp` instead of being shown to the player (matches the
 official capture and the probe).
 
 App version 1.1.18 (versionCode 41); join remains `0.3.7-R2`.
+
+## Official receive path decoded; warning is not the blocker (2026-12-12)
+
+The server->client direction is not encrypted. Feeding the raw UDP payloads to
+`parse_datagram` + `BitReader` decodes it (see `/tmp/opencode/s2c_decode.cpp`).
+Findings:
+
+- The official client receives the same three `[WARNING]` lines at 573.536,
+  immediately after its `RequestSpawn` / `allow=0`, 0.2 s before the Login
+  dialog. The warning is the server's standard response, not a port-specific
+  fingerprint. Both clients get it; the official session continues.
+- The official login dialog is identical: `id=2 style=3 title=Login
+  b1=Login b2=Quit`, body `Welcome back, axios! ... Last Login: 2026-12-10
+  13:07:48`.
+- The official login response at 579.538 is byte-identical to the port's
+  (`id=2 response=1 listitem=0 text=rezaasg1387`). The captured auth challenge
+  `21D141D680D627` produces exactly the official response
+  `FF790335FBCEE25BA6507B2798204ADB9CCC9AA6` via `samp::compute_auth_response`.
+  All observed C>S packets (join, auth, RPC 103, 128, 129, 62) match.
+- The captured official login appears not to complete: no success message or
+  dialog after 579.538, and the next login dialog (port, later on 2026-12-12)
+  still shows `Last Login: 2026-12-10 13:07:48`. A probe login as `axios` with
+  the captured password, answered before the warning, also gets "First login
+  into the server." on chat.
+
+So the warning is not what blocks login, and the captured password/session is
+not a working reference. Next: capture a known-good official login (chat works)
+and compare its join/auth/RPC 62 and any post-login packet, or verify the
+current password. If those packets are identical, the port's login protocol is
+correct and the failure is account/server-side (stale password, temporary
+login/IP block, or rate limit).
