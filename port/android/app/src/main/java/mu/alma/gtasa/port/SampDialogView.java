@@ -88,9 +88,9 @@ public class SampDialogView extends FrameLayout {
         buttons.setGravity(Gravity.END);
         buttons.setPadding(0, (int) (10 * density), 0, 0);
         if (button2 != null && !button2.isEmpty())
-            buttons.addView(makeButton(button2, 0));
+            buttons.addView(makeButton(button2, 1));
         String positive = button1 == null || button1.isEmpty() ? "OK" : button1;
-        buttons.addView(makeButton(positive, 1));
+        buttons.addView(makeButton(positive, 0));
         panel.addView(buttons);
 
         FrameLayout.LayoutParams panelParams = new FrameLayout.LayoutParams(
@@ -187,12 +187,10 @@ public class SampDialogView extends FrameLayout {
         responded = true;
         int listItem = 0;
         String text = "";
-        if (response != 0) {
-            if (list != null && list.getSelectedItemPosition() >= 0)
-                listItem = list.getSelectedItemPosition();
-            if (input != null)
-                text = input.getText().toString();
-        }
+        if (list != null && list.getSelectedItemPosition() >= 0)
+            listItem = list.getSelectedItemPosition();
+        if (input != null)
+            text = input.getText().toString();
         listener.onRespond(response, listItem, text);
         removeSelf();
     }
@@ -201,7 +199,7 @@ public class SampDialogView extends FrameLayout {
         if (responded)
             return;
         if (listener != null)
-            listener.onRespond(0, 0, "");
+            listener.onRespond(1, 0, "");
         removeSelf();
     }
 

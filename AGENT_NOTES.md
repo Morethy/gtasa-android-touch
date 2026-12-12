@@ -46,6 +46,18 @@ Fixes in `port/network/samp_session.cpp`:
   open; this is what was missing after login.
 - Reply to RPC 103 with the official type/address form.
 
+## Login dialog bug (2026-12-12)
+
+The login never completed because `SampDialogView` mapped the dialog buttons
+backwards: button1 (the server's Login button) sent response `1`, and the input
+text was only copied when `response != 0`. The server therefore received a
+button2 response with no password; chat then said "first you need to login"
+and spawn stayed `allow=0`. Fix: button1 -> `0`, button2 -> `1`, always copy
+the input text/list item, and Back sends the negative button.
+
+The app version is now 1.1.16 and the join version is back to the captured
+official `0.3.7-R2`.
+
 ## Test state
 
 - Probe builds live in `/tmp/opencode/probe/` (not committed):
@@ -55,6 +67,9 @@ Fixes in `port/network/samp_session.cpp`:
   auto-created account still gets `allow=0` after a dialog, and the warning
   remains at ~10 s. The probe cannot validate the real `axios` login.
 - Port changes are not yet built/tested on device.
+- 1.1.15 on-device: retry after login fired at 127029.630, server still
+  `allow=0`; warning at 127018.256; user then confirmed chat said "first you
+  need to login" — the dialog mapping above was the cause.
 - The server warns ~5 s after the port's join, before the user's manual login
   (120077.533 vs login at 120084.872). The official client has saved
   credentials and spawns at 3.2 s before its 9.5 s dialog. If the retry still

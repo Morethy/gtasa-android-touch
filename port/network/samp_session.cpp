@@ -22,7 +22,7 @@ namespace samp {
 namespace {
 
 const char kJoinKey[] = "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA934";
-const char kJoinVersion[] = "0.3.7-R4";
+const char kJoinVersion[] = "0.3.7-R2";
 
 uint16_t read_u16(const uint8_t* data) {
     return static_cast<uint16_t>(data[0] | (data[1] << 8));
