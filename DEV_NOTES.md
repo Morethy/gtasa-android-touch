@@ -17,12 +17,14 @@ Last updated: 2026-12-12
 ### Build / delivery
 
 - Repo: `/root/gtasa-touch-controls` (GitHub `Morethy/gtasa-android-touch`).
-- Branch: `samp-server-ci`; current HEAD `27c8d2e3f`, pushed to origin; 1.1.13 build head `367fa92ef`.
-- Working tree: `1.1.13`, `versionCode 36`, `PORT_VERSION "1.1.13-touch"` (death-flow fix `bb2c2618a`, optional SA-MP `SAMP` asset loading `10c589fce`, and the collision-pool capacity fix `1001c1385`); built by CI `48920100172` and staged for installation. The 1.1.12 APK crashed before gameplay, so no 1.1.12 death-flow or SAMP test result exists.
-- Latest APK: `/sdcard/Download/GTA-SA-Port-1.1.13-touch.apk` (also downloaded from CI artifact `gtasa-android-apk`).
-  - SHA-256: `b96495b2f8e446e270b25f9dcecb89abb0530caf07b4a3f8230e0419a10b48b6`; 12,332,993 bytes.
-  - CI run `48920100172` succeeded (2m32s); V2 signer `CN=GTA SA Port Touch, O=Morethy, C=US`, certificate SHA-256 `ceef78e52d8532c6be6d0d782af3780978faef6f9119f0aedffea49c45c41587`.
-  - Verified the APK contains `1.1.13-touch`, `libSDL2.so`, `libmain.so`, `libsampnet.so`, `classes.dex`, and the manifest; `libmain.so` contains `SAMP\SAMP.IDE`, `SAMP\SAMP.IMG`, `SAMP\SAMPCOL.IMG`, and `SAMP\SAMP.IPL`.
+- Branch: `samp-server-ci`; 1.1.14 build commit `5978e8e22`; 1.1.13 build head `367fa92ef`; both pushed to origin.
+- Working tree: `1.1.14`, `versionCode 37`, `PORT_VERSION "1.1.14-touch"`; commit `5978e8e22` adds remote-player and remote-vehicle streaming on top of the 1.1.13 death-flow, SAMP asset, and collision-pool fixes. Built by CI `48931970183` and staged for installation. The 1.1.12 APK crashed before gameplay, so no 1.1.12 death-flow or SAMP test result exists.
+- Latest APK: `/sdcard/Download/GTA-SA-Port-1.1.14-touch.apk` (also downloaded from CI artifact `gtasa-android-apk`).
+  - SHA-256: `7278532ab115983daa3d291db7897bf3c1e0d29257916695e0c2b7d70704fdcd`; 12,349,373 bytes.
+  - CI run `48931970183` succeeded (1m57s); protocol test `48931948676` succeeded; V2 signer `CN=GTA SA Port Touch, O=Morethy, C=US`, certificate SHA-256 `ceef78e52d8532c6be6d0d782af3780978faef6f9119f0aedffea49c45c41587`.
+  - Verified the APK contains `1.1.14-touch`, `libSDL2.so`, `libmain.so`, `libsampnet.so`, `classes.dex`, and the manifest; `libmain.so` contains `SAMP\SAMP.IDE`, `SAMP\SAMP.IMG`, `SAMP\SAMPCOL.IMG`, and `SAMP\SAMP.IPL`.
+  - Not device-tested yet. Device test must check remote players/vehicles in a populated area; the holding room streams no RPC 32/164 packets.
+- Previous 1.1.13 APK: `/sdcard/Download/GTA-SA-Port-1.1.13-touch.apk`, SHA-256 `b96495b2f8e446e270b25f9dcecb89abb0530caf07b4a3f8230e0419a10b48b6`, 12,332,993 bytes, CI `48920100172`; built the death-flow, optional SAMP asset, and collision-pool fixes.
   - The extracted user-supplied `SAMP` folder was copied to `/sdcard/GTASA.z2p/SAMP` (50 MB); it remains outside the APK.
   - Automated install from the proot-distro shell (`pm install -r`; uid 0 inside proot is not Android root) failed under MIUI XSpace: `SecurityException: You either need MANAGE_USERS or CREATE_USERS permission to: query users`. Install from the Android UI or the Termux host, not from proot.
 - Previous 1.1.12 APK: `/sdcard/Download/GTA-SA-Port-1.1.12-touch.apk`, SHA-256 `abe6dbb256cb792c98b6d652f13b6a5c73c57e4c12f2de7e4efb3eae6af4c0fa`, CI `48918249493`; crashed in `CColModel::CColModel` during initial collision load.
@@ -277,11 +279,11 @@ Last updated: 2026-12-12
 - Remote-player lifecycle: `RemotePlayer` tracks `is_npc`, `has_sync`, `team`, and `fighting_style`. RPC 32 `WorldPlayerAdd` parses the spawn position, heading, skin, colour, and fighting style; RPC 137 marks NPCs; RPC 138/163 remove entries; RPC 166 sets health to 0; packet 207 preserves join metadata. The purge no longer deletes join entries that have `last_seen_ms == 0`.
 - Remote vehicles: `RemoteVehicle` entries are keyed by server vehicle ID. RPC 164 parses the 63-byte `NEW_VEHICLE`; RPC 165 removes; RPC 159/160/147/148/149 update position, heading, health, and trailer. Packets 200/209/210/211 consume server vehicle, unoccupied, trailer, and passenger sync, including the optional siren/landing-gear/train/trailer bits. Packets 200/211 also hide the player's on-foot ped while they are in a vehicle and refresh the player's timeout so they are not purged mid-drive.
 - Android engine: up to 64 nearby server vehicles (within 300 m) are created with `CCarCtrl::CreateCarForScript`, positioned from the server quaternion, given health/colour, and marked `STATUS_ABANDONED`, locked, and engine-off. They are removed when the session ends, the snapshot fails, or the server removes them.
-- Verification so far: host protocol test `UNIT_OK`; Android-target syntax-only compiles of `port/linux/platform/osw_linux.cpp` and `multiplayer_jni.cpp` succeed with RW 3.6 headers and SDL2 2.30.9. This work is not in the staged 1.1.13 APK; the 1.1.14 build and a device run in a populated area are still needed. The holding room streams no RPC 32/164 packets.
+- Verification so far: host protocol test `UNIT_OK`; Android-target syntax-only compiles of `port/linux/platform/osw_linux.cpp` and `multiplayer_jni.cpp` succeed with RW 3.6 headers and SDL2 2.30.9; CI `48931970183` compiled the signed 1.1.14 APK. A device run in a populated area is still needed. The holding room streams no RPC 32/164 packets.
 
-### Log capture steps (1.1.13)
+### Log capture steps (1.1.14)
 
-1. Install `/sdcard/Download/GTA-SA-Port-1.1.13-touch.apk` over 1.1.12 (same signing key).
+1. Install `/sdcard/Download/GTA-SA-Port-1.1.14-touch.apk` over 1.1.13 (same signing key).
 2. Clear the old log: `: > /sdcard/GTASA.z2p/port.log` (or delete `port.log` in the game folder).
 3. Optional device-side logcat clear: `adb logcat -c` (if adb is available).
 4. Launch the app, use `TEST SERVER`, then `JOIN SERVER`, and let it crash or show `server closed`.
@@ -290,8 +292,8 @@ Last updated: 2026-12-12
 
 ### Immediate next actions
 
-1. 1.1.13 is built and staged: CI `48920100172`, build commit `367fa92ef`, APK `/sdcard/Download/GTA-SA-Port-1.1.13-touch.apk`, SHA-256 `b96495b2f8e446e270b25f9dcecb89abb0530caf07b4a3f8230e0419a10b48b6`. Host protocol test `UNIT_OK`.
-2. Install 1.1.13 over 1.1.12 (same signing key) and clear `port.log`; the user-supplied `SAMP` folder is already at `/sdcard/GTASA.z2p/SAMP`. Confirm the header says `1.1.13-touch`, then check that `SAMP.ide`/`SAMP.ipl` loaded and that models `19624`/`19940` and their collision exist around the holding room. If it crashes again, compare the new crash block with `port-1.1.12-crash.log`.
+1. 1.1.14 is built and staged: CI `48931970183`, protocol test `48931948676`, build commit `5978e8e22`, APK `/sdcard/Download/GTA-SA-Port-1.1.14-touch.apk`, SHA-256 `7278532ab115983daa3d291db7897bf3c1e0d29257916695e0c2b7d70704fdcd`. Host protocol test `UNIT_OK`.
+2. Install 1.1.14 over 1.1.13 (same signing key), clear `port.log`, and join a populated area. Confirm the header says `1.1.14-touch`; check `RPC 32 player add`, `RPC 164 vehicle add`, packet 200/207 handling, `remote players: ... synced`, and `remote vehicles: active=...`. The holding-room object/collision and death-flow checks from 1.1.13 still apply.
 3. Reproduce a police/NPC death and check the log for `tx rpc id=53`, no on-foot sync after health reaches 0, and no `FlyHack` kick; then check server respawn revives the ped and restores the camera.
 4. Capture a fresh final-1.1.11-or-newer log to resolve the stale-header question; do not treat the 04:37 run as final-1.1.11 evidence unless the header matches.
 5. Check the `RPC 44 object ...` and `remote objects: active=...` lines: the holding-room objects should exist and stream in around `1437,-1069`; check whether collisions/floor are present after SAMPCOL loads.
