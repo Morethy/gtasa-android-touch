@@ -24,6 +24,7 @@ Last updated: 2026-12-12
   - CI run `48918249493` succeeded in 2m20s; V2 signer `CN=GTA SA Port Touch, O=Morethy, C=US`, certificate SHA-256 `ceef78e52d8532c6be6d0d782af3780978faef6f9119f0aedffea49c45c41587`.
   - Verified the APK contains `1.1.12-touch`, `libSDL2.so`, `libmain.so`, `libsampnet.so`, `classes.dex`, and the manifest; `libmain.so` contains `SAMP\SAMP.IDE`, `SAMP\SAMP.IMG`, `SAMP\SAMPCOL.IMG`, and `SAMP\SAMP.IPL`.
   - The extracted user-supplied `SAMP` folder was copied to `/sdcard/GTASA.z2p/SAMP` (50 MB); it remains outside the APK.
+  - Automated install from Termux (`pm install -r`, root) failed under MIUI XSpace: `SecurityException: You either need MANAGE_USERS or CREATE_USERS permission to: query users`. Install manually from `/sdcard/Download`.
 - Last device-delivered APK: `/sdcard/GTA-SA-Port-1.1.11-touch.apk`.
   - SHA-256: `5273a23e2601b7e948af86800a79a920380d9b426ca95d18c6d25421fac69219`
   - CI run `48910876378`; 12,332,989 bytes; V2 signer `CN=GTA SA Port Touch, O=Morethy, C=US`; protocol test `48909549030` passed; local protocol unit test `UNIT_OK`.
