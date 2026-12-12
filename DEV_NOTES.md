@@ -18,7 +18,7 @@ Last updated: 2026-12-12
 
 - Repo: `/root/gtasa-touch-controls` (GitHub `Morethy/gtasa-android-touch`).
 - Branch: `samp-server-ci`.
-- Working tree: `1.1.11`, `versionCode 34`, `PORT_VERSION "1.1.11-touch"` (remote RPC 44 objects plus remote NPC voice silencing on top of 1.1.10), plus the unbuilt death-flow fix `bb2c2618a`.
+- Working tree: `1.1.11`, `versionCode 34`, `PORT_VERSION "1.1.11-touch"` (remote RPC 44 objects plus remote NPC voice silencing on top of 1.1.10); the death-flow fix `bb2c2618a` and optional SA-MP `SAMP` asset loading are committed on the branch but not built or delivered. No post-1.1.11 version bump has been authorized.
 - Last delivered APK: `/sdcard/GTA-SA-Port-1.1.11-touch.apk`.
   - SHA-256: `5273a23e2601b7e948af86800a79a920380d9b426ca95d18c6d25421fac69219`
   - CI run `48910876378`; 12,332,989 bytes; V2 signer `CN=GTA SA Port Touch, O=Morethy, C=US`; protocol test `48909549030` passed; local protocol unit test `UNIT_OK`.
@@ -147,6 +147,17 @@ Last updated: 2026-12-12
 - The packet log does not record RPC 44 payloads, so object positions are not available from this log. A host probe did capture 196 pre-login objects (model IDs in the stock range, spread across the map); none were within 600 units of the spawn holding position. Post-login object payloads still need capture.
 - RPC 105/134 in the host probe were login/HUD textdraws (`ALPHA`, `MOBILE`, `LD_BEAT` icons, and clock textdraw 168, e.g. `11/12/2026_17:26:34`, updated every second). All captured textdraws had `selectable=0`; there is no evidence of a clickable textdraw UI.
 
+### Confirmed: the missing SAMP assets explain the void holding room
+
+- User-provided `/sdcard/Download/AGSAL Installer.exe` is a 509,158,990-byte NSIS-3 Unicode installer. It contains `TheGame.ag` (505,831,343 bytes), a 7z archive with the full game plus the `AGSAL` launcher and a `SAMP` folder. Local Linux `7z` extraction was sufficient; the installer was not uploaded.
+- `Launcher.exe` is a packed 2021 PE32 Win32 launcher for the ArSaCiA server; `samp.dll` is stock SA-MP 0.3.7. The launcher is not an Android death-flow reference, but its `SAMP` asset set is the useful reference.
+- Extracted files: `/tmp/opencode/agsal/TheGame.ag`, and `/tmp/opencode/agsal/samp/SAMP/{SAMP.ide,SAMP.img,SAMPCOL.img,SAMP.ipl,samaps.txd,blanktex.txd,custom.img,CUSTOM.ide}`.
+- `SAMP.ide` defines 1,447 SA-MP models, including IDs `19624` (`Case1`), `19940` (`MKShelf3`), the reserved object ranges `11682-12799` and `18631-19999`, animated objects `19901/19902`, and replacement cop ped skins `300-311`. The custom object IDs and ranges are absent from the stock IDE files; `300-311` intentionally replace the stock cop IDs. `NUM_MODEL_INFOS` is 20,000, so the highest SAMP ID fits.
+- `SAMP.img` is a 1,673-entry VER2 archive with the matching DFF/TXD files; `SAMPCOL.img` contains one `AllSAMPCOLs.col`; `SAMP.ipl` adds two object instances and cull zones.
+- The port had no SAMP asset support: `/sdcard/GTASA.z2p` has no `SAMP` folder, `CStreaming::InitImageList` adds only `gta3.img`/`gta_int.img` (and desktop modloader), and `CFileLoader::LoadLevel` reads only stock data files. Models `19624`/`19940` therefore had no model info, DFF or COL, which explains the void holding room and `HasColModel()` rejection.
+- Fix: optional multiplayer-only loading of `SAMP/SAMP.IMG` and `SAMP/SAMPCOL.IMG` in `CStreaming::InitImageList`; `SAMP/SAMP.IDE` is loaded before `CStreaming::Init`, after the stock IDEs; `SAMP/SAMP.IPL` is loaded after the stock IPLs. `LoadCdDirectory` registers `AllSAMPCOLs.col`, so `CColStore::LoadAllCollision` can load the custom collisions. Assets remain user-supplied and are not bundled in the APK.
+- The stock IDE load has 14,045 `objs` entries and 276 peds, so the old `NUM_ATOMIC_MODEL_INFOS` 14,000 was already undersized; SAMP.ide adds 1,433 atomic objects and 12 peds. The port now uses `NUM_ATOMIC_MODEL_INFOS 16000` and `NUM_PED_MODEL_INFOS 300` to avoid overrunning the non-bounds-checked `CStore` arrays.
+
 ### Confirmed: death keeps on-foot sync alive and never sends RPC 53
 
 - SA-MP reference `/tmp/opencode/samp-research/src/samp/net/localplayer.cpp` handles death in `CLocalPlayer::Process` around lines 103-128:
@@ -170,6 +181,7 @@ Last updated: 2026-12-12
 - `CStreaming::LoadScene` deleting remote players: false; it only deletes building/object/dummy RW objects.
 - `CTheScripts::Process` running in MP is harmless; no active scripts.
 - Pre-login RPC 44 objects are the spawn room: false in the host probe; its 196 pre-login objects are map-wide and none are near the holding position. Post-login objects are still unverified.
+- `CPopulation::ManageAllPopulation` spawning the police: false; it manages only existing population entities/dummies and does not create peds. The source of the police/offline world remains unproven.
 - Clickable textdraw UI blocks the intro: false for the captured textdraws; all were `selectable=0`.
 - APK install/signature problems: ruled out; 1.1.4 installed and launched.
 
@@ -226,7 +238,7 @@ Last updated: 2026-12-12
 - A second 1.1.9 run with `/quest` (same log, 14,172 lines) reaches `spawned:305`; `/quest` is sent and echoed, but controls stay 0 and the client remains at the class spawn because a duplicate spawn overrides the server's holding position.
 - 1.1.10 was device-tested: the spawn-order fix preserves the holding position at `1437,-1069`, but the holding room is void because 645 RPC 44 objects are ignored; 1.1.11 adds object support.
 - In the first 1.1.9 run the remaining symptom was the server's intro state: interior 10, `controllable 0`, and position `1437.29 -1069.03 -64.93`; the server asks for `/quest`. The player fell, `RemoveFallenPeds` recovered them at `1439.75 -1042.29 23.83`, and the world/radar stayed culled.
-- In 1.1.9/1.1.10 the client ignores 645 RPC 44 `CreateObject` calls in that session. 1.1.11 object support ran on the device but the holding room still looked empty; `remote objects: cleared 84` shows only part of the object set became active. Near-room models `19624`/`19940` were not found in stock IDE data, so custom/unavailable models or `HasColModel()` rejection remain likely.
+- In 1.1.9/1.1.10 the client ignored 645 RPC 44 `CreateObject` calls in that session. 1.1.11 object support ran on the device but the holding room still looked empty; `remote objects: cleared 84` shows only part of the object set became active. Near-room models `19624`/`19940` are SA-MP custom objects, not stock models; AGSAL's `SAMP.ide`, `SAMP.img` and `SAMPCOL.img` define their models and collision. The port was not loading those assets, which is the likely root cause of the empty room and `HasColModel()` rejection.
 - 1.1.11 built and delivered: RPC 44/45/46/47 object state and object creation/streaming/destruction are implemented, and remote NPCs now have their speech entity reinitialized and disabled after creation and after a skin change. The object-capable 1.1.11 code did run on the device (first build with the stale `1.1.10-touch` string); the holding room was still void.
   - `RemoteObject` keeps the server object ID, model, position, rotation, draw distance, camera-collision flag, attachment data, and material count. RPC 84 material packets are consumed but not applied visually.
   - RPC 44 positions/rotations are three raw floats, not compressed vectors; this was verified against both `samp-research` `ScrCreateObject` and open.mp `CreateObject`, and the parser was corrected before building.
@@ -240,7 +252,10 @@ Last updated: 2026-12-12
   - Once controllable, the local player stands still while sync health drops `100 -> 93 -> 41 -> 0` over ~52 s (police/NPC gunfire). The client keeps sending on-foot sync with `health=0` and `state_valid=1` at the same position; ~11 s later the server sends RPC 61 dialog `id=0`, then the FlyHack kick and packet 32 close.
   - This is a separate defect from RPC 44: the port keeps `state.valid=true` and sends on-foot sync after the ped is dead. The SA-MP client instead treats death as a client state transition and stops sync.
 - Death-flow fix is committed (`bb2c2618a`, `Android: send the SA-MP death notification and stop sync while dead`) but not built or delivered. It stops on-foot sync when `health <= 0`, sends RPC 53 with the last damage weapon reason and `killer=0xFFFF`, and revives the ped on the next server spawn. The engine death camera is still shown; the SP hospital respawn path remains skipped.
+- Optional SA-MP asset loading is implemented but not built or device-tested: `PortSampAssetsPresent`/`PortSampCollisionPresent` check for user-supplied `SAMP/SAMP.IDE`, `SAMP/SAMP.IMG`, and `SAMP/SAMPCOL.IMG`; loading is gated to multiplayer so singleplayer is unchanged. `LoadCdDirectory`'s image loop now tests the index bound before reading the name, so filling all image slots cannot read past `ms_files`.
 - The final 1.1.11 build (`48910876378`) may not have been the build tested at 04:37. Compare the fresh log header before treating the screenshots as final-1.1.11 behavior.
+- The device has no `SAMP` folder yet. For a test, copy the extracted `SAMP` directory into `/sdcard/GTASA.z2p/SAMP` and confirm the log shows the SAMP IDE/IPL loading; do not add those files to the APK.
+- `CPopulation::ManageAllPopulation` is not the source of the police officers: it only manages existing population entities/dummies and does not spawn peds. The police/offline-world source is still unresolved; likely server NPCs or server-driven wanted state.
 - A host probe can finish the registration dialog flow up to `Verify Number`, but a new account needs an SMS code. Use the user's verified account to capture post-login RPC 44 payloads.
 - Remote players with special skins still fall back to `MODEL_MALE01`; only the local player's special skin uses slot 0. Extend the special-slot allocator if remote special skins are needed.
 - Invisible CJ is fixed for the tested skins (4 -> 290, then 79); special-skin rendering is still to be visually confirmed.
@@ -257,10 +272,11 @@ Last updated: 2026-12-12
 
 ### Immediate next actions
 
-1. Build and deliver the death-flow fix as 1.1.12 after explicit authorization; bump `PORT_VERSION`, `versionCode`, and `versionName`, run the host `UNIT_OK` test and Android CI, then verify the APK.
-2. On the device, install the new build over 1.1.11 and clear `port.log`. Confirm the header says `1.1.12-touch` (or the chosen version), reproduce a police/NPC death, and check the log for `tx rpc id=53`, no on-foot sync after health reaches 0, and no `FlyHack` kick. Then check server respawn revives the ped and restores the camera.
-3. Capture a fresh final-1.1.11-or-newer log to resolve the stale-header question; do not treat the 04:37 run as final-1.1.11 evidence unless the header matches.
-4. Check the new `RPC 44 object ...` and `remote objects: active=...` lines: the holding-room objects should exist and stream in around `1437,-1069`; check whether collisions/floor are present.
-5. If the room is visible but has no collision or looks untextured, inspect `HasColModel`, object COL loading, and whether models `19624`/`19940` are custom/unavailable; RPC 84 and RPC 44 materials are currently parsed but not applied.
-6. If the server still reports FlyHack or a similar kick after RPC 53 and stopped sync, capture the exact packet/RPC sequence around death; the server-side anti-cheat rule is not in the client.
-7. Keep this file updated with the device result; if the build is good, remove the temporary `svr.alphasamp.ir` live-probe artifact notes and tag the release.
+1. Build and deliver the death-flow fix plus optional SAMP asset loading as 1.1.12 after explicit authorization; bump `PORT_VERSION`, `versionCode`, and `versionName`, run the host `UNIT_OK` test and Android CI, then verify the APK.
+2. On the device, copy the user-supplied `SAMP` folder into `/sdcard/GTASA.z2p/SAMP`, install the new build over 1.1.11, and clear `port.log`. Confirm the header says `1.1.12-touch` (or the chosen version), then check that `SAMP.ide`/`SAMP.ipl` loaded and that models `19624`/`19940` and their collision exist around the holding room.
+3. Reproduce a police/NPC death and check the log for `tx rpc id=53`, no on-foot sync after health reaches 0, and no `FlyHack` kick; then check server respawn revives the ped and restores the camera.
+4. Capture a fresh final-1.1.11-or-newer log to resolve the stale-header question; do not treat the 04:37 run as final-1.1.11 evidence unless the header matches.
+5. Check the `RPC 44 object ...` and `remote objects: active=...` lines: the holding-room objects should exist and stream in around `1437,-1069`; check whether collisions/floor are present after SAMPCOL loads.
+6. If the room is visible but has no collision or looks untextured, inspect `HasColModel`, `AllSAMPCOLs.col`, object COL loading, and the `SAMP.ide` TXD references; RPC 84 and RPC 44 materials are currently parsed but not applied.
+7. If the server still reports FlyHack or a similar kick after RPC 53 and stopped sync, capture the exact packet/RPC sequence around death; the server-side anti-cheat rule is not in the client.
+8. Keep this file updated with the device result; if the build is good, remove the temporary `svr.alphasamp.ir` live-probe artifact notes and tag the release.
