@@ -205,3 +205,23 @@ session-locked.
 Next: build/test 1.1.19 on-device; confirm no warning, no login dialog,
 account/stats load, class response outcome 1 and RPC 129 allow=2, then spawn.
 1.1.19 built by workflow run 48981503893; APK `/sdcard/GTA-SA-Port-1.1.19-touch.apk`, sha256 `9b2ec57c1deff800ca004f08398dbab1ad46eafaea7d56e42c94a633ab5c4023`.
+
+## 1.1.19 test log (2026-12-12 17:21) and 1.1.20 fixes
+
+- Auto-login did work: the server sent `Note> Account has been automatically
+  logged in.` But the port joined as `axios` (lowercase) while the official
+  join name is `Axios`. The server then said `First login into the server.`
+  and used the new-player skin/position fallback (skin 170, 1451...). The
+  account is selected by the exact join name; use the exact nickname `Axios`
+  in the port as the main client does.
+- RPC 103 checks: the first check (at join) gets `0x3824f064`; later checks
+  get the official's second value `0x382504b2`. 1.1.19 repeated
+  `0x3824f064` and the server sent the unsupported-version warning after the
+  third check. 1.1.20 replies first `0x3824f064`, later `0x382504b2`.
+- The class request is now 32-bit like the official. The old 16-bit request
+  made the server send an extra 32-bit class list that the parser misread as
+  an invalid class. RPC 128 bodies <=32 bits are ignored now.
+- The official spawn flow sends RPC 52 (empty), not RPC 129; the server's
+  RPC 129 to the port was empty, so the port never sent RPC 52 and the server
+  never allowed the spawn. 1.1.20 sends RPC 52 after the class response and
+  keeps the RPC 129 allow=2 path for the second RPC 52.

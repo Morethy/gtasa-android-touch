@@ -524,6 +524,7 @@ void Session::run(std::string host, uint16_t port, std::string name) {
     uint64_t rx_raw_count = 0;
     uint64_t sync_sent = 0;
     uint64_t rpc_count = 0;
+    uint8_t check_replies = 0;
     bool unknown_rpc[256] = {};
 
     auto send_raw = [&](const std::vector<uint8_t>& packet) {
@@ -643,10 +644,10 @@ void Session::run(std::string host, uint16_t port, std::string name) {
                 push_event("system:Joined server as player " +
                            std::to_string(player_id) + ".");
                 if (!class_sent) {
-                    const std::vector<uint8_t> body{0, 0};
-                    if (!send_rpc(128, body, 16))
+                    const std::vector<uint8_t> body{0, 0, 0, 0};
+                    if (!send_rpc(128, body, 32))
                         return false;
-                    PortLogInfo("samp", "RPC 128 RequestClass sent (class 0, team 0)");
+                    PortLogInfo("samp", "RPC 128 RequestClass sent (32-bit class 0)");
                     class_sent = true;
                 }
                 next_class_retry = Clock::now() + std::chrono::seconds(2);
@@ -654,6 +655,11 @@ void Session::run(std::string host, uint16_t port, std::string name) {
                 PortLogInfo("samp", "RPC 139 duplicate ignored");
             }
         } else if (rpc_id == 128) {
+            if (bit_length <= 32) {
+                PortLogInfo("samp", "RPC 128 class list/selection ignored (bits=%u)",
+                            (unsigned)bit_length);
+                return true;
+            }
             uint8_t outcome = 0;
             uint8_t team = 0;
             uint32_t skin = 0;
@@ -716,9 +722,9 @@ void Session::run(std::string host, uint16_t port, std::string name) {
                             spawn.skin, spawn.position[0], spawn.position[1], spawn.position[2],
                             spawn.rotation);
                 if (class_sent && !spawn_requested) {
-                    if (!send_rpc(129, {}, 0))
+                    if (!send_rpc(52, {}, 0))
                         return false;
-                    PortLogInfo("samp", "RPC 129 RequestSpawn sent");
+                    PortLogInfo("samp", "RPC 52 spawn notification sent (R4 auto-login flow)");
                     spawn_requested = true;
                 }
             }
@@ -1249,9 +1255,13 @@ void Session::run(std::string host, uint16_t port, std::string name) {
             if (reader.read_u8(type) && reader.read_u32(address) && reader.read_u8(results)) {
                 PortLogInfo("samp", "RPC 103 client check type=%u address=0x%08x results=%u",
                             (unsigned)type, (unsigned)address, (unsigned)results);
+                const uint32_t check_address =
+                    check_replies++ == 0 ? 0x3824f064u : 0x382504b2u;
+                PortLogInfo("samp", "RPC 103 client check reply address=0x%08x",
+                            (unsigned)check_address);
                 BitWriter reply;
                 reply.write_u8(type);
-                reply.write_u32(0x3824f064u);
+                reply.write_u32(check_address);
                 reply.write_u8(0);
                 if (!send_rpc(103, reply.data(), static_cast<uint32_t>(reply.bit_size())))
                     return false;
@@ -1869,8 +1879,8 @@ void Session::run(std::string host, uint16_t port, std::string name) {
 
         if (init_received && !spawned && !class_allowed && !dialog_open && class_retries < 8 &&
             now >= next_class_retry) {
-            const std::vector<uint8_t> body{0, 0};
-            if (!send_rpc(128, body, 16))
+            const std::vector<uint8_t> body{0, 0, 0, 0};
+            if (!send_rpc(128, body, 32))
                 return;
             ++class_retries;
             PortLogInfo("samp", "RPC 128 RequestClass retry %d/8", class_retries);
