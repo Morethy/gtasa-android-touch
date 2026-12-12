@@ -21,8 +21,8 @@
 namespace samp {
 namespace {
 
-const char kJoinKey[] = "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA934";
-const char kJoinVersion[] = "0.3.7-R2";
+const char kJoinKey[] = "1349F09613DAA4FE9B1BC18ADD415656440AAF809CE";
+const char kJoinVersion[] = "0.3.7-R4";
 
 uint16_t read_u16(const uint8_t* data) {
     return static_cast<uint16_t>(data[0] | (data[1] << 8));
@@ -1250,8 +1250,8 @@ void Session::run(std::string host, uint16_t port, std::string name) {
                 PortLogInfo("samp", "RPC 103 client check type=%u address=0x%08x results=%u",
                             (unsigned)type, (unsigned)address, (unsigned)results);
                 BitWriter reply;
-                reply.write_u8(4);
-                reply.write_u32((address << 12) | 0x80u);
+                reply.write_u8(type);
+                reply.write_u32(0x3824f064u);
                 reply.write_u8(0);
                 if (!send_rpc(103, reply.data(), static_cast<uint32_t>(reply.bit_size())))
                     return false;
@@ -1496,6 +1496,14 @@ void Session::run(std::string host, uint16_t port, std::string name) {
                                         static_cast<uint8_t>(sizeof(kJoinVersion) - 1));
                                     rpc.insert(rpc.end(), kJoinVersion,
                                                kJoinVersion + sizeof(kJoinVersion) - 1);
+                                    rpc.push_back(
+                                        static_cast<uint8_t>(join_token & 0xFF));
+                                    rpc.push_back(
+                                        static_cast<uint8_t>((join_token >> 8) & 0xFF));
+                                    rpc.push_back(
+                                        static_cast<uint8_t>((join_token >> 16) & 0xFF));
+                                    rpc.push_back(
+                                        static_cast<uint8_t>((join_token >> 24) & 0xFF));
 
                                     BitWriter writer;
                                     writer.write_u8(kRpc);

@@ -174,3 +174,33 @@ byte-identical to the official's, so the remaining blocker is account-side
 (stale/wrong password, temporary login/IP block, or rate limit), not the
 protocol. Do not rebuild the login path again without a successful capture
 and a password that the official client actually accepts.
+
+## Official auto-login capture (2026-12-12 16:57)
+
+`PCAPdroid_12_Dec_16_57_21.pcap` is the working reference (official client,
+auto-login active, no password dialog):
+
+- Join RPC 25 body is 576 bits (not 520): name `Axios`, token `0x7cf4c396`,
+  key `1349F09613DAA4FE9B1BC18ADD415656440AAF809CE` (43 chars), version
+  `0.3.7-R4`, plus a duplicate token u32 after the version. A host build of
+  the port's join produces this body byte-for-byte with those values.
+- No RPC 62 login response is sent; no login dialog (`RPC 61 id=2`) and no
+  `[WARNING]` chat lines in the server stream. The account is recognized from
+  the real GPCI key; the old dummy key/R2 join is why the port was asked for a
+  password and warned.
+- The server check reply is type 72 (the request type), not the old type 4:
+  C>S RPC 103 replies `type=72 address=0x3824f064` then
+  `address=0x382504b2`, results 0.
+- After the join the official client sends RPC 128 (32-bit class selection)
+  and RPC 52 (empty) twice. The server sends RPC 68 spawn info, the full
+  RPC 128 class response (outcome 1, skin 170, pos 1451.40 -1065.67 213.38)
+  and RPC 129 `allow=2`. The port's existing 16-bit class request still gets
+  the full class response and can spawn via RPC 129 -> allow != 0 -> RPC 52.
+
+Port 1.1.19 changes: real GPCI key, `0.3.7-R4`, duplicate token in the join,
+RPC 103 reply echoes the request type and uses the official check address.
+Keep the official and port sessions from overlapping; the account may be
+session-locked.
+
+Next: build/test 1.1.19 on-device; confirm no warning, no login dialog,
+account/stats load, class response outcome 1 and RPC 129 allow=2, then spawn.
