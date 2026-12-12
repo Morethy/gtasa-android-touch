@@ -327,3 +327,8 @@ RPC 103 body starts at bit 28, not bit 24: `48 64 f0 24 38 00` and
   response + 190 ms; no pre-note fallback, matching the official order.
 
 App version 1.1.23 (versionCode 46), `PORT_VERSION "1.1.23-touch"`.
+
+Build: commit `c96c6eed7`, CI run `48992995909`, APK
+`GTA-SA-Port-1.1.23-touch.apk` sha256
+`55af6050cb8b51d0076259c9ee34e75da0d6e003f9cb3b00dc0d0009ba92a316`,
+copied to `/sdcard/GTA-SA-Port-1.1.23-touch.apk`.
