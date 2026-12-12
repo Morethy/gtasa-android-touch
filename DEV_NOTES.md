@@ -1,6 +1,6 @@
 # SA-MP Android Port — Developer Notes
 
-Last updated: 2026-12-11
+Last updated: 2026-12-12
 
 ## 1. Project Goal & Constraints
 
@@ -18,11 +18,12 @@ Last updated: 2026-12-11
 
 - Repo: `/root/gtasa-touch-controls` (GitHub `Morethy/gtasa-android-touch`).
 - Branch: `samp-server-ci`.
-- Working tree: `1.1.10`, `versionCode 33`, `PORT_VERSION "1.1.10-touch"` (spawn-order fix on top of 1.1.9: SA-MP special skins, ped-model guards, dialog responses, skins/world state, no SP world systems, SA-MP chat/dialog UI).
-- Last delivered APK: `/sdcard/GTA-SA-Port-1.1.10-touch.apk`.
-  - SHA-256: `13599e871f627d9e8971180e24405b838fb9daa4583a62890110b76f7eeada6e`
-  - CI run `48802645697`; 12,316,609 bytes; V2 signer `CN=GTA SA Port Touch, O=Morethy, C=US`; local protocol unit test `UNIT_OK`.
-  - Verified the APK contains `1.1.10-touch`, `libmain.so`, `libsampnet.so`, and the manifest.
+- Working tree: `1.1.11`, `versionCode 34`, `PORT_VERSION "1.1.11-touch"` (remote RPC 44 objects plus remote NPC voice silencing on top of 1.1.10), plus the unbuilt death-flow fix `bb2c2618a`.
+- Last delivered APK: `/sdcard/GTA-SA-Port-1.1.11-touch.apk`.
+  - SHA-256: `5273a23e2601b7e948af86800a79a920380d9b426ca95d18c6d25421fac69219`
+  - CI run `48910876378`; 12,332,989 bytes; V2 signer `CN=GTA SA Port Touch, O=Morethy, C=US`; protocol test `48909549030` passed; local protocol unit test `UNIT_OK`.
+  - Verified the APK contains `1.1.11-touch`, `libmain.so`, `libsampnet.so`, and the manifest.
+- Previous 1.1.10 APK: `/sdcard/GTA-SA-Port-1.1.10-touch.apk`, SHA-256 `13599e871f627d9e8971180e24405b838fb9daa4583a62890110b76f7eeada6e`, CI `48802645697`.
 - Previous 1.1.9 APK: `/sdcard/GTA-SA-Port-1.1.9-touch.apk`, SHA-256 `d823b198380f714fc5075f23f3a6614c645cc27438764d936c4ea4ba5468f622`, CI `48785757250`.
 - Previous 1.1.8 APK: `/sdcard/GTA-SA-Port-1.1.8-touch.apk`, SHA-256 `b7d397d85f75659fca28177297e86de7d944a3c72ef0239f06641755cdb1cab6`, CI `48780477196`.
 - Superseded 1.1.6 build (CI `48760088562`): the first RPC 130 implementation could overwrite the denial status with `cannot send ack` after `finish()` closed the socket. 1.1.7 returns from the session loop as soon as the denial closes it.
@@ -43,7 +44,7 @@ Last updated: 2026-12-11
   - `main()`: in MP mode `GS_START_UP` jumps straight to `GS_INIT_ONCE`; `GS_INIT_ONCE` skips the title fade and jumps to `GS_INIT_PLAYING_GAME`.
   - `GS_INIT_PLAYING_GAME`: `AudioEngine.StartLoadingTune(); InitialiseGame(); if (multiplayer) StartMultiplayerPlayer(); gGameState = GS_PLAYING_GAME;`
   - `StartMultiplayerPlayer()`: loads model 0 via `CStreaming::RequestSpecialModel`, calls `CPlayerPed::SetupPlayerPed(0)`, sets CJ state/HUD/camera, adds on-foot task, calls `CStreaming::LoadScene(spawn)`, then fades in.
-  - `PortSampApplySpawn()`: validates the class spawn; zero/near-zero spawn returns 1 (fallback kept, sync starts), valid spawn teleports and loads scene.
+  - `PortSampApplySpawn()`: validates the class spawn; zero/near-zero spawn returns 1 (fallback kept, sync starts), valid spawn revives a dead ped through `CGameLogic::RestorePlayerStuffDuringResurrection` when needed, then teleports and loads the scene.
 - `src/Game/Core/Game.cpp`
   - `CGame::Initialise`: in MP, skips `CTheScripts::StartTestScript()` + `CTheScripts::Process()` and shows "Join server".
   - `CGame::ReInitGameObjectVariables`: same script skip.
@@ -60,6 +61,7 @@ Last updated: 2026-12-11
   - Gives up 20 seconds after join with `no init game`.
   - RPC 130 is decoded as the server's connection-denial reason before packet 32/33 closes the socket.
   - Packet 32/33 calls `finish("server closed the connection")`.
+  - `notify_death(reason, killer)` queues the SA-MP `RPC_Death` (53, body `u8 reason + u16 killer`); `set_player_state()` with `state.valid=false` stops on-foot sync. The notification is sent once per death and reset by a new spawn or an alive state.
 - `port/network/samp_protocol.h`, `samp_tables.*`: SA-MP RakNet transport, auth, protocol constants.
 - Target reported by user: `195.18.10.190:5568`, name `poarthy`.
 
@@ -145,6 +147,17 @@ Last updated: 2026-12-11
 - The packet log does not record RPC 44 payloads, so object positions are not available from this log. A host probe did capture 196 pre-login objects (model IDs in the stock range, spread across the map); none were within 600 units of the spawn holding position. Post-login object payloads still need capture.
 - RPC 105/134 in the host probe were login/HUD textdraws (`ALPHA`, `MOBILE`, `LD_BEAT` icons, and clock textdraw 168, e.g. `11/12/2026_17:26:34`, updated every second). All captured textdraws had `selectable=0`; there is no evidence of a clickable textdraw UI.
 
+### Confirmed: death keeps on-foot sync alive and never sends RPC 53
+
+- SA-MP reference `/tmp/opencode/samp-research/src/samp/net/localplayer.cpp` handles death in `CLocalPlayer::Process` around lines 103-128:
+  - when `ACTION_DEATH` or `IsDead()` and not already wasted: spectate off, reset actions, controllable on, extinguish fire, `SetHealth(0)`, `SetDead()`, `SendWastedNotification()`, `m_bIsActive=false`, `m_bIsWasted=true`, then return without sending on-foot sync.
+  - `SendWastedNotification()` (line 683) sends `RPC_Death` 53; open.mp defines the body as `uint8 Reason` and `uint16 KillerID` (`Shared/NetCode/core.hpp`).
+- Our client did the opposite: `PortLocalPlayerSnapshot` always returned the ped, `multiplayer_jni.cpp` always set `state.valid=true`, and the session kept sending sync every 100 ms with `health=0`. No RPC 53 was sent.
+- This exactly matches the 04:37 log: health falls `100 -> 93 -> 41 -> 0`, sync continues `state_valid=1`, then the server sends the RPC 61 anti-cheat dialog and packet 32 closes the session. The server sees a live, controllable player moving after health reached 0, so `FlyHack (onfoot)` is the expected anti-cheat response even if the camera is just the death view.
+- The port skips `CGameLogic::Update` in multiplayer, so `CPlayerInfo::KillPlayer()` is never called and `PlayerState` stays `PLAYERSTATE_PLAYING`; only the ped engine state goes to `PED_DIE`/`PED_DEAD`. SA-MP's `CGame::Process` does call `CGameLogic::Update`, but its local-player death handler sets wasted/active flags before that.
+- The engine death camera is not itself the anti-cheat trigger; real SA-MP also shows a wasted/death view. The missing protocol transition and the continued sync are the defect.
+- Fix committed as `bb2c2618a`: exported `PortLocalPlayerIsDead`/`PortLocalPlayerDeathReason`, JNI sets `valid=false` and queues `notify_death`, the session sends RPC 53 once and skips sync, and `PortSampApplySpawn` revives the dead ped with `RestorePlayerStuffDuringResurrection` when the server respawns. It resets `PlayerState`, `CGameLogic::GameState`, and controls. Host protocol unit test: `UNIT_OK`.
+
 ### Confirmed: dialog response order and new-account path
 
 - `SampDialogView` maps visible `button2` to `response=0` and visible `button1` to `response=1`; input text is only sent for `response=1`. In SA-MP terms, `response=1` is button1 (Login/Next), `response=0` is button2 (Cancel/Skip). The 1.1.9 log's `RPC 62 response=1 text=11` is the positive Login button.
@@ -188,6 +201,13 @@ Last updated: 2026-12-11
   - Live host probe against `svr.alphasamp.ir:7777` decoded the real RPC 61 login dialog: `id=2 style=1 title={ed974c}Register buttons=Next/Cancel body=372 bytes` (body is the Persian registration prompt). The client queued and sent RPC 62 (`response=0`), and the server closed the session, as expected for a cancelled registration. This confirms the Huffman decoder, dialog layout and RPC 62 path against a real server.
   - Version `1.1.8` / `versionCode 31`; host tests pass; built and signature-verified.
 - 1.1.9 built and delivered: commit `afaa3c4ba`; CI `48785757250` succeeded. APK `/sdcard/GTA-SA-Port-1.1.9-touch.apk`, SHA-256 `d823b198380f714fc5075f23f3a6614c645cc27438764d936c4ea4ba5468f622`, 12,316,605 bytes, V2 signer `CN=GTA SA Port Touch, O=Morethy, C=US` (`ceef78e5...c41587`). It maps SA-MP special skin IDs to the engine's ten `MODEL_SPECIAL01` slots via `CStreaming::RequestSpecialChar`, validates `CModelInfo::GetModelInfo`/`MI_TYPE_PED` before requesting a ped model, and falls back to `MODEL_MALE01` instead of dereferencing a null model info. Local protocol unit test: `UNIT_OK`.
+- 1.1.11 built and delivered: commits `37aa48c3e`, `e97373901`, `40ddc1521`; CI `48910876378` succeeded. APK `/sdcard/GTA-SA-Port-1.1.11-touch.apk`, SHA-256 `5273a23e2601b7e948af86800a79a920380d9b426ca95d18c6d25421fac69219`, 12,332,989 bytes, V2 signer `CN=GTA SA Port Touch, O=Morethy, C=US`.
+- Death-flow fix committed `bb2c2618a` (`Android: send the SA-MP death notification and stop sync while dead`):
+  - `port/linux/platform/osw_linux.cpp`: `PortLocalPlayerIsDead` and `PortLocalPlayerDeathReason`; dead-player revival through `CGameLogic::RestorePlayerStuffDuringResurrection` on a server spawn; `PlayerState`/`GameState`/controls reset.
+  - `port/android/app/src/main/cpp/multiplayer_jni.cpp`: dead snapshot sets `state.valid=false` and queues RPC 53 instead of sending health-0 sync.
+  - `port/network/samp_session.{h,cpp}`: one-shot death queue, RPC 53 body `u8 reason + u16 killer`, sync suppression while dead, reset on alive spawn. Host protocol unit test `UNIT_OK`.
+  - First Android build `48909580356` failed: `osw_linux.cpp` instantiated `CPool<CObject, CCutsceneObject>` via `CPools::GetObjectPool().IsValidPtr()` while `CCutsceneObject` was only forward-declared. Including `Objects/CutsceneObject.h` fixed it; CI `48910187483` then succeeded.
+  - The first 1.1.11 APK still logged `1.1.10-touch`; `main.c`'s `PORT_VERSION` was bumped and the final build `48910876378` was re-downloaded and verified.
 - 1.1.7 changes:
   - `src/Game/Core/Game.cpp`: skip `TheCamera.Process()` in MP in `CGame::Initialise` and `CGame::ReInitGameObjectVariables`, fixing the null-player crash.
   - `samp_session.cpp`: handle RPC 130, log the denial reason and join token/challenge; return from the session loop immediately after `finish()` closes the socket, so the denial status is not replaced by `cannot send ack`.
@@ -204,23 +224,31 @@ Last updated: 2026-12-11
 - 1.1.9 fixes that path: SA-MP special skins are loaded into `MODEL_SPECIAL01` through `CStreaming::RequestSpecialChar`, and all ped-model requests now check for a valid `MI_TYPE_PED` model info and fall back to `MODEL_MALE01`.
 - 1.1.9 was run on the device (`/sdcard/GTASA.z2p/port.log`, 9,647 lines): spawn reaches `spawned:147`, skin 4 logs `local skin: model 290 applied for skin 4`, and the later server skin 79 logs `local skin: model 79 applied for skin 79`. No crash.
 - A second 1.1.9 run with `/quest` (same log, 14,172 lines) reaches `spawned:305`; `/quest` is sent and echoed, but controls stay 0 and the client remains at the class spawn because a duplicate spawn overrides the server's holding position.
-- 1.1.10 contains the spawn-override fix; it is built and delivered, awaiting a device retest.
+- 1.1.10 was device-tested: the spawn-order fix preserves the holding position at `1437,-1069`, but the holding room is void because 645 RPC 44 objects are ignored; 1.1.11 adds object support.
 - In the first 1.1.9 run the remaining symptom was the server's intro state: interior 10, `controllable 0`, and position `1437.29 -1069.03 -64.93`; the server asks for `/quest`. The player fell, `RemoveFallenPeds` recovered them at `1439.75 -1042.29 23.83`, and the world/radar stayed culled.
-- In 1.1.9/1.1.10 the client ignores 645 RPC 44 `CreateObject` calls in that session. 1.1.11 adds object support, but that build has not run on a device yet.
-- 1.1.11 work in progress (unbuilt): RPC 44/45/46/47 object state and object creation/streaming/destruction are implemented, and remote NPCs now have their speech entity reinitialized and disabled after creation and after a skin change.
+- In 1.1.9/1.1.10 the client ignores 645 RPC 44 `CreateObject` calls in that session. 1.1.11 object support ran on the device but the holding room still looked empty; `remote objects: cleared 84` shows only part of the object set became active. Near-room models `19624`/`19940` were not found in stock IDE data, so custom/unavailable models or `HasColModel()` rejection remain likely.
+- 1.1.11 built and delivered: RPC 44/45/46/47 object state and object creation/streaming/destruction are implemented, and remote NPCs now have their speech entity reinitialized and disabled after creation and after a skin change. The object-capable 1.1.11 code did run on the device (first build with the stale `1.1.10-touch` string); the holding room was still void.
   - `RemoteObject` keeps the server object ID, model, position, rotation, draw distance, camera-collision flag, attachment data, and material count. RPC 84 material packets are consumed but not applied visually.
   - RPC 44 positions/rotations are three raw floats, not compressed vectors; this was verified against both `samp-research` `ScrCreateObject` and open.mp `CreateObject`, and the parser was corrected before building.
   - Objects are `CObject::Create(model, false)` with `ObjectCreatedBy=MISSION_OBJECT`, then positioned, oriented (degrees to radians), `UpdateRwMatrix`/`UpdateRwFrame`, and `CWorld::Add`. RPC 45/46 move/rotate existing engine objects; RPC 47 removes them.
   - The port keeps at most 280 remote objects (the engine pool is 350), nearest first within 350 m of the local player/spawn, and requests models with priority within 60 m. Existing objects re-request an unloaded model so a scene load cannot leave them invisible.
   - `ConfigureRemotePedVoice` calls `Terminate`, `Initialise(ped)`, and `DisablePedSpeech(1)`; this both fixes a stale CJ voice and silences server NPCs whose voice data is not client-authoritative.
+- `2026-12-12` device evidence needs a build-identity caveat: `/sdcard/GTASA.z2p/port.log` starts with `GTA SA Port 1.1.10-touch, 2026-12-12 04:37:16`, but it also contains `remote objects: cleared 84` and the user reports installing 1.1.11. That is consistent with the first 1.1.11 APK (`48910187483`) whose `PORT_VERSION` was still `1.1.10-touch`; the final APK (`48910876378`) has the correct `1.1.11-touch` string. A fresh log is required to prove which 1.1.11 build ran. The four screenshots are at `04:39:08`, `04:39:19`, `04:39:42`, and `04:39:57`.
+  - `Screenshot_2026-12-12-04-39-08-102` and `...-04-39-19-619`: singleplayer HUD is still visible (money, clock, radar), CJ stands in a Los Santos street, three police officers are present, and the multiplayer touch overlay shows `MP: PLAYER 4`. This is the "offline world and server at the same time" report, not a holding-room view.
+  - `Screenshot_2026-12-12-04-39-42-598` and `...-04-39-57-131`: the Anti-Cheat dialog reports `Cheat Code: FlyHack (onfoot) (7-4)`, ping `53ms`, disconnect at `04:39:40`, and `server closed the connection`.
+  - Log sequence for that run: fallback spawn `2490,-1663,13`; class spawn `1958.33,1343.12,15.36`; server holding state `1437.29,-1069.03,84.70`, interior `10`, `controllable 0`; later recovery to `1439.75,-1042.29,23.83`, interior `0`, `controllable 1`.
+  - Once controllable, the local player stands still while sync health drops `100 -> 93 -> 41 -> 0` over ~52 s (police/NPC gunfire). The client keeps sending on-foot sync with `health=0` and `state_valid=1` at the same position; ~11 s later the server sends RPC 61 dialog `id=0`, then the FlyHack kick and packet 32 close.
+  - This is a separate defect from RPC 44: the port keeps `state.valid=true` and sends on-foot sync after the ped is dead. The SA-MP client instead treats death as a client state transition and stops sync.
+- Death-flow fix is committed (`bb2c2618a`, `Android: send the SA-MP death notification and stop sync while dead`) but not built or delivered. It stops on-foot sync when `health <= 0`, sends RPC 53 with the last damage weapon reason and `killer=0xFFFF`, and revives the ped on the next server spawn. The engine death camera is still shown; the SP hospital respawn path remains skipped.
+- The final 1.1.11 build (`48910876378`) may not have been the build tested at 04:37. Compare the fresh log header before treating the screenshots as final-1.1.11 behavior.
 - A host probe can finish the registration dialog flow up to `Verify Number`, but a new account needs an SMS code. Use the user's verified account to capture post-login RPC 44 payloads.
 - Remote players with special skins still fall back to `MODEL_MALE01`; only the local player's special skin uses slot 0. Extend the special-slot allocator if remote special skins are needed.
 - Invisible CJ is fixed for the tested skins (4 -> 290, then 79); special-skin rendering is still to be visually confirmed.
 - Launcher join test no longer has the 5 s post-join cutoff; it waits up to the caller's 30 s and reports RPC 130 reasons.
 
-### Log capture steps (1.1.10)
+### Log capture steps (1.1.11)
 
-1. Install `/sdcard/GTA-SA-Port-1.1.10-touch.apk` over 1.1.9 (same signing key).
+1. Install `/sdcard/GTA-SA-Port-1.1.11-touch.apk` over 1.1.10 (same signing key).
 2. Clear the old log: `: > /sdcard/GTASA.z2p/port.log` (or delete `port.log` in the game folder).
 3. Optional device-side logcat clear: `adb logcat -c` (if adb is available).
 4. Launch the app, use `TEST SERVER`, then `JOIN SERVER`, and let it crash or show `server closed`.
@@ -229,8 +257,10 @@ Last updated: 2026-12-11
 
 ### Immediate next actions
 
-1. Build 1.1.11 only after explicit authorization; install it over 1.1.10, log in, answer the intro dialog, and send `/quest`.
-2. Check the new `RPC 44 object ...` and `remote objects: active=...` lines: the holding-room objects should now exist and stream in around `1437,-1069`; check whether collisions/floor are present.
-3. If the room is visible but has no collision or looks untextured, inspect whether object COL/material application is needed; RPC 84 and RPC 44 materials are currently parsed but not applied.
-4. If remote NPCs move their mouths but stay silent, that is the intended `DisablePedSpeech` behavior; if CJ voice is still heard, attach the log lines around `remote peds: created/skin` and the `Terminate`/`Initialise` path.
-5. Keep this file updated with the device result; if this build is good, remove the temporary `svr.alphasamp.ir` live-probe artifact notes and tag the release.
+1. Build and deliver the death-flow fix as 1.1.12 after explicit authorization; bump `PORT_VERSION`, `versionCode`, and `versionName`, run the host `UNIT_OK` test and Android CI, then verify the APK.
+2. On the device, install the new build over 1.1.11 and clear `port.log`. Confirm the header says `1.1.12-touch` (or the chosen version), reproduce a police/NPC death, and check the log for `tx rpc id=53`, no on-foot sync after health reaches 0, and no `FlyHack` kick. Then check server respawn revives the ped and restores the camera.
+3. Capture a fresh final-1.1.11-or-newer log to resolve the stale-header question; do not treat the 04:37 run as final-1.1.11 evidence unless the header matches.
+4. Check the new `RPC 44 object ...` and `remote objects: active=...` lines: the holding-room objects should exist and stream in around `1437,-1069`; check whether collisions/floor are present.
+5. If the room is visible but has no collision or looks untextured, inspect `HasColModel`, object COL loading, and whether models `19624`/`19940` are custom/unavailable; RPC 84 and RPC 44 materials are currently parsed but not applied.
+6. If the server still reports FlyHack or a similar kick after RPC 53 and stopped sync, capture the exact packet/RPC sequence around death; the server-side anti-cheat rule is not in the client.
+7. Keep this file updated with the device result; if the build is good, remove the temporary `svr.alphasamp.ir` live-probe artifact notes and tag the release.
